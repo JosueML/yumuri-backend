@@ -1,0 +1,19 @@
+meta {
+  name: Crear comida
+  type: http
+  seq: 2
+}
+
+post {
+  url: {{baseUrl}}/comidas
+  body: json
+  auth: none
+}
+
+body:json {
+  "tipoMenu": "D",
+  "nombre": "Desayuno Americano",
+  "descripcion": "Huevos, tostadas y fruta fresca",
+  "precioActual": 5.5,
+  "activo": true
+}

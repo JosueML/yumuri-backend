@@ -1,0 +1,20 @@
+meta {
+  name: Crear habitación
+  type: http
+  seq: 2
+}
+
+post {
+  url: {{baseUrl}}/habitaciones
+  body: json
+  auth: none
+}
+
+body:json {
+  "nombre": "Habitación 101",
+  "aireAcondicionado": true,
+  "capacidadMax": 4,
+  "descripcion": "Habitación doble con vista al lago",
+  "precioActual": 70,
+  "activo": true
+}

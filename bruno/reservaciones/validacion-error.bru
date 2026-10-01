@@ -1,0 +1,21 @@
+meta {
+  name: Validación de reserva inválida
+  type: http
+  seq: 4
+}
+
+post {
+  url: {{baseUrl}}/reservaciones
+  body: json
+  auth: none
+}
+
+body:json {
+  "nombreIglesia": "",
+  "nombreContacto": "Pastor Juan",
+  "telefonoContacto": "+503 0000-0000",
+  "fechaInicio": "2026-10-10",
+  "fechaFin": "2026-10-09",
+  "cantPersonas": 50,
+  "habitacionesIds": [999]
+}
