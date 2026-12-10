@@ -1,5 +1,6 @@
 import { Test, TestingModule } from '@nestjs/testing';
 import { getRepositoryToken } from '@nestjs/typeorm';
+import { Reservacione } from '../reservaciones/entities/reservacione.entity';
 import { HabitacionesController } from './habitaciones.controller';
 import { HabitacionesService } from './habitaciones.service';
 import { Habitacione } from './entities/habitacione.entity';
@@ -18,11 +19,20 @@ describe('HabitacionesController', () => {
           useValue: {
             find: jest.fn().mockResolvedValue([]),
             findOne: jest.fn().mockResolvedValue(null),
-            create: jest.fn((payload) => payload),
-            save: jest.fn(async (payload) => ({ id: 1, ...payload })),
+            create: jest.fn((payload: object) => payload),
+            save: jest.fn((payload: object) =>
+              Promise.resolve({ id: 1, ...payload }),
+            ),
             delete: jest.fn(),
-            merge: jest.fn((actual, payload) => ({ ...actual, ...payload })),
+            merge: jest.fn((actual: object, payload: object) => ({
+              ...actual,
+              ...payload,
+            })),
           },
+        },
+        {
+          provide: getRepositoryToken(Reservacione),
+          useValue: { find: jest.fn().mockResolvedValue([]) },
         },
       ],
     }).compile();
@@ -48,7 +58,7 @@ describe('HabitacionesController', () => {
     const spy = jest.spyOn(service, 'create').mockResolvedValue({
       id: 1,
       ...payload,
-    } as any);
+    } as unknown as Habitacione);
 
     await controller.create(payload);
 

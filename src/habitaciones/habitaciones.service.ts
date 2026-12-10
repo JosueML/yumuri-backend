@@ -1,51 +1,34 @@
 import {
-  BadRequestException,
+  ConflictException,
   Injectable,
   NotFoundException,
 } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
 import { Repository } from 'typeorm';
+import { describirReservas } from '../comidas/comidas.service';
+import { Reservacione } from '../reservaciones/entities/reservacione.entity';
 import { CreateHabitacioneDto } from './dto/create-habitacione.dto';
 import { UpdateHabitacioneDto } from './dto/update-habitacione.dto';
 import { Habitacione } from './entities/habitacione.entity';
 
+// Las validaciones de formato (nombre, capacidad, precio) las hacen los DTOs.
 @Injectable()
 export class HabitacionesService {
   constructor(
     @InjectRepository(Habitacione)
     private readonly habitacionRepository: Repository<Habitacione>,
+    @InjectRepository(Reservacione)
+    private readonly reservacionRepository: Repository<Reservacione>,
   ) {}
 
-  async create(createHabitacioneDto: CreateHabitacioneDto): Promise<Habitacione> {
-    if (!createHabitacioneDto.nombre || !createHabitacioneDto.nombre.trim()) {
-      throw new BadRequestException(
-        'El nombre de la habitación es obligatorio',
-      );
-    }
-
-    if (
-      !createHabitacioneDto.capacidadMax ||
-      createHabitacioneDto.capacidadMax <= 0
-    ) {
-      throw new BadRequestException(
-        'La capacidad máxima debe ser mayor que cero',
-      );
-    }
-
-    if (
-      typeof createHabitacioneDto.precioActual !== 'number' ||
-      createHabitacioneDto.precioActual < 0
-    ) {
-      throw new BadRequestException(
-        'El precio de la habitación debe ser un número válido',
-      );
-    }
-
+  async create(
+    createHabitacioneDto: CreateHabitacioneDto,
+  ): Promise<Habitacione> {
     const habitacion = this.habitacionRepository.create({
-      nombre: createHabitacioneDto.nombre.trim(),
+      nombre: createHabitacioneDto.nombre,
       aireAcondicionado: createHabitacioneDto.aireAcondicionado ?? false,
       capacidadMax: createHabitacioneDto.capacidadMax,
-      descripcion: createHabitacioneDto.descripcion?.trim(),
+      descripcion: createHabitacioneDto.descripcion,
       precioActual: createHabitacioneDto.precioActual,
       activo: createHabitacioneDto.activo ?? true,
     });
@@ -60,7 +43,9 @@ export class HabitacionesService {
   }
 
   async findOne(id: number): Promise<Habitacione> {
-    const habitacion = await this.habitacionRepository.findOne({ where: { id } });
+    const habitacion = await this.habitacionRepository.findOne({
+      where: { id },
+    });
 
     if (!habitacion) {
       throw new NotFoundException(`No se encontró la habitación con id ${id}`);
@@ -74,54 +59,41 @@ export class HabitacionesService {
     updateHabitacioneDto: UpdateHabitacioneDto,
   ): Promise<Habitacione> {
     const actual = await this.findOne(id);
-    const nombre = updateHabitacioneDto.nombre ?? actual.nombre;
-    const capacidadMax =
-      updateHabitacioneDto.capacidadMax ?? actual.capacidadMax;
-    const precioActual =
-      updateHabitacioneDto.precioActual ?? actual.precioActual;
-    const aireAcondicionado =
-      updateHabitacioneDto.aireAcondicionado ?? actual.aireAcondicionado;
-    const activo = updateHabitacioneDto.activo ?? actual.activo;
-    const descripcion =
-      updateHabitacioneDto.descripcion !== undefined
-        ? updateHabitacioneDto.descripcion
-        : actual.descripcion;
-
-    if (!nombre || !nombre.trim()) {
-      throw new BadRequestException(
-        'El nombre de la habitación es obligatorio',
-      );
-    }
-
-    if (!capacidadMax || capacidadMax <= 0) {
-      throw new BadRequestException(
-        'La capacidad máxima debe ser mayor que cero',
-      );
-    }
-
-    if (typeof precioActual !== 'number' || precioActual < 0) {
-      throw new BadRequestException('El precio no puede ser negativo');
-    }
 
     const payload = this.habitacionRepository.merge(actual, {
-      nombre: nombre.trim(),
-      capacidadMax,
-      precioActual,
-      aireAcondicionado,
-      activo,
-      descripcion: descripcion?.trim(),
+      nombre: updateHabitacioneDto.nombre ?? actual.nombre,
+      capacidadMax: updateHabitacioneDto.capacidadMax ?? actual.capacidadMax,
+      precioActual: updateHabitacioneDto.precioActual ?? actual.precioActual,
+      aireAcondicionado:
+        updateHabitacioneDto.aireAcondicionado ?? actual.aireAcondicionado,
+      activo: updateHabitacioneDto.activo ?? actual.activo,
+      descripcion:
+        updateHabitacioneDto.descripcion !== undefined
+          ? updateHabitacioneDto.descripcion
+          : actual.descripcion,
     });
 
     return this.habitacionRepository.save(payload);
   }
 
   async remove(id: number): Promise<{ deleted: boolean }> {
-    const result = await this.habitacionRepository.delete(id);
+    const habitacion = await this.findOne(id);
+    const reservas = await this.reservacionRepository.find({
+      select: { id: true },
+      where: { habitaciones: { id } },
+      loadEagerRelations: false,
+      order: { id: 'ASC' },
+    });
 
-    if (!result.affected || result.affected === 0) {
-      throw new NotFoundException(`No se encontró la habitación con id ${id}`);
+    if (reservas.length > 0) {
+      throw new ConflictException(
+        `No se puede eliminar la habitación "${habitacion.nombre}": está en uso en ` +
+          `${describirReservas(reservas.map((reserva) => reserva.id))}. ` +
+          'Desactívala (activo: false) para que no se ofrezca en nuevas reservas.',
+      );
     }
 
+    await this.habitacionRepository.delete(id);
     return { deleted: true };
   }
 }

@@ -1,3 +1,4 @@
+import { ConfigService } from '@nestjs/config';
 import { Test, TestingModule } from '@nestjs/testing';
 import { getRepositoryToken } from '@nestjs/typeorm';
 import { Comida } from '../comidas/entities/comida.entity';
@@ -15,15 +16,23 @@ describe('ReservacionesController', () => {
       controllers: [ReservacionesController],
       providers: [
         ReservacionesService,
+        { provide: ConfigService, useValue: { get: jest.fn() } },
         {
           provide: getRepositoryToken(Reservacione),
           useValue: {
             find: jest.fn().mockResolvedValue([]),
             findOne: jest.fn().mockResolvedValue(null),
-            create: jest.fn((payload) => payload),
-            save: jest.fn(async (payload) => ({ id: 1, ...payload })),
+            create: jest.fn((payload: Partial<Reservacione>) => payload),
+            save: jest.fn((payload: Partial<Reservacione>) =>
+              Promise.resolve({ id: 1, ...payload }),
+            ),
             delete: jest.fn(),
-            merge: jest.fn((actual, payload) => ({ ...actual, ...payload })),
+            merge: jest.fn(
+              (actual: Reservacione, payload: Partial<Reservacione>) => ({
+                ...actual,
+                ...payload,
+              }),
+            ),
           },
         },
         {
@@ -67,7 +76,7 @@ describe('ReservacionesController', () => {
     const spy = jest.spyOn(service, 'create').mockResolvedValue({
       id: 1,
       ...payload,
-    } as any);
+    } as Reservacione);
 
     await controller.create(payload);
 

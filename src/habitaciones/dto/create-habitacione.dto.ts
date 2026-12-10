@@ -1,7 +1,8 @@
 import { ApiProperty } from '@nestjs/swagger';
-import { Type } from 'class-transformer';
+import { Transform, Type } from 'class-transformer';
 import {
   IsBoolean,
+  IsInt,
   IsNotEmpty,
   IsNumber,
   IsOptional,
@@ -14,6 +15,9 @@ export class CreateHabitacioneDto {
     example: 'Habitación 101',
     description: 'Nombre o número de la habitación',
   })
+  @Transform(({ value }: { value: unknown }) =>
+    typeof value === 'string' ? value.trim() : value,
+  )
   @IsString()
   @IsNotEmpty()
   nombre: string;
@@ -29,18 +33,24 @@ export class CreateHabitacioneDto {
 
   @ApiProperty({ example: 2, description: 'Máxima capacidad de personas' })
   @Type(() => Number)
-  @IsNumber({ allowNaN: false, allowInfinity: false })
+  @IsInt()
   @Min(1)
   capacidadMax: number;
 
   @ApiProperty({ example: 'Vista al lago', required: false })
   @IsOptional()
+  @Transform(({ value }: { value: unknown }) =>
+    typeof value === 'string' ? value.trim() : value,
+  )
   @IsString()
   descripcion?: string;
 
   @ApiProperty({ example: 50, description: 'Precio por noche en USD' })
   @Type(() => Number)
-  @IsNumber({ allowNaN: false, allowInfinity: false })
+  @IsNumber(
+    { allowNaN: false, allowInfinity: false, maxDecimalPlaces: 2 },
+    { message: 'precioActual debe ser un número con como máximo 2 decimales' },
+  )
   @Min(0)
   precioActual: number;
 

@@ -1,5 +1,6 @@
 import { Test, TestingModule } from '@nestjs/testing';
 import { getRepositoryToken } from '@nestjs/typeorm';
+import { Reservacione } from '../reservaciones/entities/reservacione.entity';
 import { ComidasController } from './comidas.controller';
 import { ComidasService } from './comidas.service';
 import { Comida } from './entities/comida.entity';
@@ -18,12 +19,21 @@ describe('ComidasController', () => {
           useValue: {
             find: jest.fn().mockResolvedValue([]),
             findOne: jest.fn().mockResolvedValue(null),
-            create: jest.fn((payload) => payload),
-            save: jest.fn(async (payload) => ({ id: 1, ...payload })),
+            create: jest.fn((payload: object) => payload),
+            save: jest.fn((payload: object) =>
+              Promise.resolve({ id: 1, ...payload }),
+            ),
             delete: jest.fn(),
-            merge: jest.fn((actual, payload) => ({ ...actual, ...payload })),
+            merge: jest.fn((actual: object, payload: object) => ({
+              ...actual,
+              ...payload,
+            })),
             findBy: jest.fn(),
           },
+        },
+        {
+          provide: getRepositoryToken(Reservacione),
+          useValue: { find: jest.fn().mockResolvedValue([]) },
         },
       ],
     }).compile();
@@ -49,7 +59,7 @@ describe('ComidasController', () => {
       id: 1,
       numeroItem: 1,
       ...payload,
-    } as any);
+    } as unknown as Comida);
 
     await controller.create(payload);
 

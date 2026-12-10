@@ -6,6 +6,7 @@ import {
   PrimaryGeneratedColumn,
   UpdateDateColumn,
 } from 'typeorm';
+import { decimalTransformer } from '../../comidas/entities/decimal.transformer';
 import { Reservacione } from '../../reservaciones/entities/reservacione.entity';
 
 @Entity('habitacion')
@@ -25,7 +26,13 @@ export class Habitacione {
   @Column({ type: 'text', nullable: true })
   descripcion?: string;
 
-  @Column({ type: 'float', default: 0 })
+  @Column({
+    type: 'decimal',
+    precision: 10,
+    scale: 2,
+    default: 0,
+    transformer: decimalTransformer,
+  })
   precioActual: number;
 
   @Column({ type: 'boolean', default: true })
@@ -34,9 +41,9 @@ export class Habitacione {
   @ManyToMany(() => Reservacione, (reservacione) => reservacione.habitaciones)
   reservaciones?: Reservacione[];
 
-  @CreateDateColumn({ type: 'datetime' })
+  @CreateDateColumn()
   fechaCreacion: Date;
 
-  @UpdateDateColumn({ type: 'datetime' })
+  @UpdateDateColumn()
   fechaModificacion: Date;
 }

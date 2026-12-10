@@ -1,8 +1,13 @@
-import { Module } from '@nestjs/common';
+import { Logger, Module } from '@nestjs/common';
 import { ConfigModule, ConfigService } from '@nestjs/config';
+import { ThrottlerModule } from '@nestjs/throttler';
 import { TypeOrmModule } from '@nestjs/typeorm';
 import { AppController } from './app.controller';
 import { AppService } from './app.service';
+import { AuditoriaModule } from './auditoria/auditoria.module';
+import { Auditoria } from './auditoria/auditoria.entity';
+import { AuthModule } from './auth/auth.module';
+import { User } from './auth/entities/user.entity';
 import { Comida } from './comidas/entities/comida.entity';
 import { ComidasModule } from './comidas/comidas.module';
 import { Habitacione } from './habitaciones/entities/habitacione.entity';
@@ -10,6 +15,8 @@ import { HabitacionesModule } from './habitaciones/habitaciones.module';
 import { Reservacione } from './reservaciones/entities/reservacione.entity';
 import { ReservacionesModule } from './reservaciones/reservaciones.module';
 import configuration from './config/configuration';
+import { resolveDbSynchronize } from './config/runtime-options';
+import { UsuariosModule } from './usuarios/usuarios.module';
 
 @Module({
   imports: [
@@ -18,13 +25,30 @@ import configuration from './config/configuration';
       load: [configuration],
       envFilePath: ['.env', '.env.local'],
     }),
+    // Límite general por IP: 100 peticiones por minuto. El login tiene uno más estricto.
+    ThrottlerModule.forRoot([{ name: 'default', ttl: 60_000, limit: 100 }]),
     TypeOrmModule.forRootAsync({
       imports: [ConfigModule],
       inject: [ConfigService],
       useFactory: (configService: ConfigService) => {
         const dbType =
-          configService.get<string>('DB_TYPE', 'sqlite')?.toLowerCase() ||
-          'sqlite';
+          configService.get<string>('database.type') ??
+          configService.get<string>('DB_TYPE') ??
+          (configService.get<string>('nodeEnv') === 'production'
+            ? 'postgres'
+            : 'sqlite');
+        const { synchronize, warning } = resolveDbSynchronize({
+          NODE_ENV: configService.get<string>('NODE_ENV'),
+          DB_SYNCHRONIZE: configService.get<string>('DB_SYNCHRONIZE'),
+        });
+        if (warning) {
+          new Logger('TypeORM').warn(warning);
+        }
+        const common = {
+          entities: [Comida, Habitacione, Reservacione, User, Auditoria],
+          synchronize,
+          logging: false,
+        };
         const isSqlite =
           dbType === 'sqlite' ||
           dbType === 'sqljs' ||
@@ -38,9 +62,7 @@ import configuration from './config/configuration';
             username: configService.get<string>('DB_USERNAME', 'postgres'),
             password: configService.get<string>('DB_PASSWORD', 'postgres'),
             database: configService.get<string>('DB_NAME', 'campamento'),
-            entities: [Comida, Habitacione, Reservacione],
-            synchronize: true,
-            logging: false,
+            ...common,
             ssl:
               configService.get<string>('DB_SSL') === 'true'
                 ? { rejectUnauthorized: false }
@@ -52,9 +74,7 @@ import configuration from './config/configuration';
           return {
             type: 'better-sqlite3',
             database: configService.get<string>('DB_FILE', './data/dev.sqlite'),
-            entities: [Comida, Habitacione, Reservacione],
-            synchronize: true,
-            logging: false,
+            ...common,
           };
         }
 
@@ -62,15 +82,16 @@ import configuration from './config/configuration';
           type: 'sqljs',
           autoSave: true,
           location: configService.get<string>('DB_FILE', './data/dev.sqlite'),
-          entities: [Comida, Habitacione, Reservacione],
-          synchronize: true,
-          logging: false,
+          ...common,
         };
       },
     }),
+    AuthModule,
+    AuditoriaModule,
     ComidasModule,
     HabitacionesModule,
     ReservacionesModule,
+    UsuariosModule,
   ],
   controllers: [AppController],
   providers: [AppService],

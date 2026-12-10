@@ -1,10 +1,12 @@
 import { ApiProperty } from '@nestjs/swagger';
 import { Type } from 'class-transformer';
 import {
+  ArrayUnique,
   IsArray,
   IsDateString,
   IsEmail,
   IsIn,
+  IsInt,
   IsNotEmpty,
   IsNumber,
   IsOptional,
@@ -25,13 +27,13 @@ export class ComidaAsignadaDto {
 
   @ApiProperty({ example: 1, description: 'Orden de la comida dentro del día' })
   @Type(() => Number)
-  @IsNumber({ allowNaN: false, allowInfinity: false })
+  @IsInt()
   @Min(1)
   ordenDia: number;
 
   @ApiProperty({ example: 3, description: 'ID de la comida asignada' })
   @Type(() => Number)
-  @IsNumber({ allowNaN: false, allowInfinity: false })
+  @IsInt()
   @Min(1)
   comidaId: number;
 }
@@ -97,7 +99,10 @@ export class CreateReservacioneDto {
   })
   @IsOptional()
   @IsArray()
+  @ArrayUnique()
   @Type(() => Number)
+  @IsInt({ each: true })
+  @Min(1, { each: true })
   comidasIds?: number[];
 
   @ApiProperty({
@@ -132,7 +137,10 @@ export class CreateReservacioneDto {
   })
   @IsOptional()
   @IsArray()
+  @ArrayUnique()
   @Type(() => Number)
+  @IsInt({ each: true })
+  @Min(1, { each: true })
   habitacionesIds?: number[];
 
   @ApiProperty({
@@ -147,7 +155,8 @@ export class CreateReservacioneDto {
   @ApiProperty({
     example: 'P',
     required: false,
-    description: 'Estado inicial de la reserva',
+    description:
+      'Estado de la reserva. Al crear solo se admite P (pendiente). Transiciones: P→A, P→R, P→C, A→C, A→F; R, C y F son finales.',
   })
   @IsOptional()
   @IsIn(['P', 'A', 'R', 'C', 'F'])

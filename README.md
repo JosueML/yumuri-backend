@@ -52,6 +52,9 @@ DB_PASSWORD=postgres
 DB_NAME=campamento
 DB_FILE=./data/dev.sqlite
 DB_SSL=false
+JWT_SECRET=un-secreto-largo-y-aleatorio
+ADMIN_EMAIL=admin@campamento.local
+ADMIN_PASSWORD=una-clave-segura
 ```
 
 Reglas:
@@ -60,6 +63,36 @@ Reglas:
 - `NODE_ENV=production`: usa PostgreSQL
 - `DB_FILE`: ruta local del archivo SQLite
 - `DB_HOST`, `DB_PORT`, `DB_USERNAME`, `DB_PASSWORD`, `DB_NAME`: configuración de PostgreSQL
+- `JWT_SECRET`: obligatorio; la app no arranca sin él
+- `ADMIN_EMAIL`, `ADMIN_PASSWORD` (mín. 8 caracteres), `ADMIN_NOMBRE`: crean el primer admin al arrancar si no hay usuarios
+- `TRUST_PROXY`: solo detrás de un proxy inverso (normalmente `1`), para que el límite de peticiones use la IP real
+- `CORS_ORIGINS`: orígenes permitidos separados por comas. Sin definir: cualquiera en desarrollo, ninguno en producción
+- `SWAGGER_ENABLED`: `/docs` activo por defecto en desarrollo y desactivado en producción
+- `DB_SYNCHRONIZE`: ajuste automático del esquema; por defecto `true` en desarrollo y `false` en producción
+
+> **Producción:** con `DB_SYNCHRONIZE=false` las tablas no se crean solas. Hasta que existan migraciones,
+> una base de datos nueva necesita un primer arranque con `DB_SYNCHRONIZE=true`.
+
+## Autenticación y permisos
+
+Todas las rutas, salvo `/` y `POST /auth/login`, requieren el header `Authorization: Bearer <token>`.
+El token se obtiene en `POST /auth/login` y caduca a las 8 horas. En Swagger usa el botón **Authorize**.
+
+| Acción | admin | staff | viewer |
+|---|:-:|:-:|:-:|
+| Consultar comidas, habitaciones y reservaciones | ✅ | ✅ | ✅ |
+| Crear y editar reservaciones | ✅ | ✅ | ❌ |
+| Eliminar reservaciones | ✅ | ❌ | ❌ |
+| Crear, editar y eliminar comidas y habitaciones | ✅ | ❌ | ❌ |
+| Ver la auditoría | ✅ | ❌ | ❌ |
+| Gestionar usuarios (`/usuarios`) | ✅ | ❌ | ❌ |
+| Ver su perfil y cambiar su contraseña (`/auth/me`) | ✅ | ✅ | ✅ |
+
+Protecciones: nadie puede eliminarse a sí mismo y siempre debe quedar al menos un admin.
+
+Para cambiar permisos usa `@Roles(...)` en el controlador. Una ruta nueva sin `@Roles()` queda solo para admin.
+
+Límites de peticiones por IP: 100 por minuto en general y 5 intentos de login por minuto (responde `429`).
 
 ## Ejecutar la aplicación
 
@@ -125,32 +158,42 @@ src/
 
 ## Validaciones de negocio
 
-La API aplica validaciones para cada entidad:
-
 ### Comidas
-- `tipoMenu` debe ser `D`, `M` o `C`
-- `numeroItem` debe ser mayor o igual a 1
-- `nombre` es obligatorio
-- `precioActual` debe ser numérico y no negativo
-- no permite duplicados por combinación `tipoMenu + numeroItem`
+- `tipoMenu` debe ser `D`, `M` o `C`; `numeroItem` lo asigna el sistema
+- `nombre` obligatorio; `precioActual` no negativo, máximo 2 decimales (se guarda como `decimal(10,2)`)
+- la base de datos impide duplicar `tipoMenu + numeroItem`
+- no se puede eliminar una comida usada en reservas ni cambiarle el tipo si está asignada a días: se desactiva con `activo: false`
 
 ### Habitaciones
-- `nombre` es obligatorio
-- `capacidadMax` debe ser mayor que 0
-- `precioActual` debe ser numérico y no negativo
+- `nombre` obligatorio; `capacidadMax` entero mayor que 0; `precioActual` no negativo, máximo 2 decimales
+- no se puede eliminar una habitación usada en reservas: se desactiva con `activo: false`
 
 ### Reservaciones
-- `nombreIglesia` y `nombreContacto` son obligatorios
-- `telefonoContacto` es obligatorio
-- `cantPersonas` mínimo 80
-- `fechaFin` debe ser posterior a `fechaInicio`
-- `estado` debe estar dentro de `P`, `A`, `R`, `C`, `F`
+- `nombreIglesia`, `nombreContacto` y `telefonoContacto` obligatorios; `cantPersonas` mínimo 80
+- `fechaFin` posterior a `fechaInicio`; fechas como intervalo `[inicio, fin)`
+- una habitación no puede estar en dos reservas que se crucen en fechas (409)
+- la ocupación diaria no puede superar `campamento.capacidadMaximaTotal` de `config.yaml` (409)
+- solo ocupan fechas las reservas en `P`, `A` y `F`; `R` y `C` las liberan
+- no se pueden añadir comidas ni habitaciones inactivas
+- estados: se crea en `P`; `P→A|R|C`, `A→C|F`; `R`, `C` y `F` son finales
 
 ## Endpoints
 
 La documentación detallada de endpoints está en [ENDPOINTS.md](ENDPOINTS.md).
 
 Resumen rápido:
+
+### Autenticación
+- `POST /auth/login`
+- `GET /auth/me`
+- `PATCH /auth/me/password`
+
+### Usuarios (solo admin)
+- `GET /usuarios`
+- `GET /usuarios/:id`
+- `POST /usuarios`
+- `PATCH /usuarios/:id`
+- `DELETE /usuarios/:id`
 
 ### Comidas
 - `GET /comidas`
