@@ -19,6 +19,16 @@ Por defecto apunta a:
 
 Si tu API corre en otro puerto, modifica esa variable antes de ejecutar las peticiones.
 
+## Autenticación
+
+Todas las rutas (salvo `/` y `/auth/login`) requieren un token JWT. La colección lo envía
+automáticamente como `Bearer {{token}}`.
+
+1. En el entorno `local`, pon en `adminPassword` el valor de `ADMIN_PASSWORD` de tu `.env`
+   (es una variable secreta: Bruno la guarda solo en tu equipo, no en estos archivos).
+2. Ejecuta `auth/Login`: guarda el token en la variable `token`.
+3. El resto de peticiones ya lo usan. El token caduca a las 8 horas; vuelve a hacer login.
+
 ## Importar en Bruno
 
 1. Abre Bruno.

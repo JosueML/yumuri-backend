@@ -49,26 +49,27 @@ export class Reservacione {
   @Column({ type: 'text', default: 'P' })
   estado: 'P' | 'A' | 'R' | 'C' | 'F';
 
+  // Sin cascade: guardar una reserva solo actualiza la tabla intermedia,
+  // nunca crea ni modifica comidas.
   @ManyToMany(() => Comida, (comida) => comida.reservaciones, {
-    cascade: true,
     eager: true,
   })
   @JoinTable({ name: 'reservacion_comida' })
   comidas: Comida[];
 
+  // Sin cascade: guardar una reserva no crea ni modifica habitaciones.
   @ManyToMany(() => Habitacione, (habitacion) => habitacion.reservaciones, {
-    cascade: true,
     eager: true,
   })
   @JoinTable({ name: 'reservacion_habitacion' })
   habitaciones: Habitacione[];
 
-  @Column({ type: 'json', nullable: true, default: [] })
+  @Column({ type: 'json', nullable: true })
   comidasAsignadas: ComidaAsignada[];
 
-  @CreateDateColumn({ type: 'datetime' })
+  @CreateDateColumn()
   fechaCreacion: Date;
 
-  @UpdateDateColumn({ type: 'datetime' })
+  @UpdateDateColumn()
   fechaModificacion: Date;
 }

@@ -1,0 +1,26 @@
+meta {
+  name: Crear usuario
+  type: http
+  seq: 2
+}
+
+post {
+  url: {{baseUrl}}/usuarios
+  body: json
+  auth: inherit
+}
+
+body:json {
+  {
+    "email": "recepcion@campamento.local",
+    "password": "clave-recepcion-1",
+    "nombre": "Recepción",
+    "rol": "staff"
+  }
+}
+
+script:post-response {
+  if (res.status === 201) {
+    bru.setEnvVar("usuarioId", res.body.id);
+  }
+}

@@ -1,0 +1,11 @@
+meta {
+  name: Eliminar usuario
+  type: http
+  seq: 4
+}
+
+delete {
+  url: {{baseUrl}}/usuarios/{{usuarioId}}
+  body: none
+  auth: inherit
+}

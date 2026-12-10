@@ -1,5 +1,5 @@
 import { ApiProperty } from '@nestjs/swagger';
-import { Type } from 'class-transformer';
+import { Transform, Type } from 'class-transformer';
 import {
   IsBoolean,
   IsIn,
@@ -18,7 +18,8 @@ export class CreateComidaDto {
 
   @ApiProperty({
     example: 1,
-    description: 'Número del ítem dentro del tipo. Se asigna automáticamente por el sistema.',
+    description:
+      'Número del ítem dentro del tipo. Se asigna automáticamente por el sistema.',
     required: false,
   })
   @IsOptional()
@@ -31,6 +32,9 @@ export class CreateComidaDto {
     example: 'Desayuno Americano',
     description: 'Nombre del ítem',
   })
+  @Transform(({ value }: { value: unknown }) =>
+    typeof value === 'string' ? value.trim() : value,
+  )
   @IsString()
   @IsNotEmpty()
   nombre: string;
@@ -40,12 +44,18 @@ export class CreateComidaDto {
     required: false,
   })
   @IsOptional()
+  @Transform(({ value }: { value: unknown }) =>
+    typeof value === 'string' ? value.trim() : value,
+  )
   @IsString()
   descripcion?: string;
 
   @ApiProperty({ example: 5.5, description: 'Precio actual del ítem en USD' })
   @Type(() => Number)
-  @IsNumber({ allowNaN: false, allowInfinity: false })
+  @IsNumber(
+    { allowNaN: false, allowInfinity: false, maxDecimalPlaces: 2 },
+    { message: 'precioActual debe ser un número con como máximo 2 decimales' },
+  )
   @Min(0)
   precioActual: number;
 

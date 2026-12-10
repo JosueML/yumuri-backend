@@ -4,11 +4,15 @@ import {
   Entity,
   ManyToMany,
   PrimaryGeneratedColumn,
+  Unique,
   UpdateDateColumn,
 } from 'typeorm';
 import { Reservacione } from '../../reservaciones/entities/reservacione.entity';
+import { decimalTransformer } from './decimal.transformer';
 
 @Entity('comida')
+// Un mismo identificador (p. ej. D1) no puede repetirse dentro del menú.
+@Unique('UQ_comida_tipoMenu_numeroItem', ['tipoMenu', 'numeroItem'])
 export class Comida {
   @PrimaryGeneratedColumn()
   id: number;
@@ -25,7 +29,13 @@ export class Comida {
   @Column({ type: 'text', nullable: true })
   descripcion?: string;
 
-  @Column({ type: 'float', default: 0 })
+  @Column({
+    type: 'decimal',
+    precision: 10,
+    scale: 2,
+    default: 0,
+    transformer: decimalTransformer,
+  })
   precioActual: number;
 
   @Column({ type: 'boolean', default: true })
@@ -34,9 +44,9 @@ export class Comida {
   @ManyToMany(() => Reservacione, (reservacione) => reservacione.comidas)
   reservaciones?: Reservacione[];
 
-  @CreateDateColumn({ type: 'datetime' })
+  @CreateDateColumn()
   fechaCreacion: Date;
 
-  @UpdateDateColumn({ type: 'datetime' })
+  @UpdateDateColumn()
   fechaModificacion: Date;
 }
