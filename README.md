@@ -198,7 +198,7 @@ src/
 - `nombreIglesia`, `nombreContacto` y `telefonoContacto` obligatorios; `cantPersonas` mínimo 80
 - `fechaFin` posterior a `fechaInicio`; fechas como intervalo `[inicio, fin)`
 - una habitación no puede estar en dos reservas que se crucen en fechas (409)
-- la ocupación diaria no puede superar `campamento.capacidadMaximaTotal` de `config.yaml` (409)
+- sin límite de personas por día. Opcionalmente se puede fijar uno con `campamento.capacidadMaximaTotal` en `config.yaml` (409 si se supera)
 - solo ocupan fechas las reservas en `P`, `A` y `F`; `R` y `C` las liberan
 - no se pueden añadir comidas ni habitaciones inactivas
 - estados: se crea en `P`; `P→A|R|C`, `A→C|F`; `R`, `C` y `F` son finales
