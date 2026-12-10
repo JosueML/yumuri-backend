@@ -1,13 +1,12 @@
 import {
   Column,
   CreateDateColumn,
+  DeleteDateColumn,
   Entity,
-  ManyToMany,
   PrimaryGeneratedColumn,
   Unique,
   UpdateDateColumn,
 } from 'typeorm';
-import { Reservacione } from '../../reservaciones/entities/reservacione.entity';
 import { decimalTransformer } from './decimal.transformer';
 
 @Entity('comida')
@@ -41,12 +40,12 @@ export class Comida {
   @Column({ type: 'boolean', default: true })
   activo: boolean;
 
-  @ManyToMany(() => Reservacione, (reservacione) => reservacione.comidas)
-  reservaciones?: Reservacione[];
-
   @CreateDateColumn()
   fechaCreacion: Date;
 
   @UpdateDateColumn()
   fechaModificacion: Date;
+
+  @DeleteDateColumn()
+  fechaEliminacion?: Date | null;
 }

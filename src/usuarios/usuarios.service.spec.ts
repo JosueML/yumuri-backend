@@ -14,28 +14,37 @@ describe('UsuariosService', () => {
   let repo: {
     find: jest.Mock;
     findOne: jest.Mock;
-    exists: jest.Mock;
     count: jest.Mock;
     create: jest.Mock;
     save: jest.Mock;
-    update: jest.Mock;
-    delete: jest.Mock;
+    softRemove: jest.Mock;
   };
 
   const staff = { id: 2, email: 'staff@test.local', rol: 'staff' } as User;
   const admin = { id: 1, email: 'admin@test.local', rol: 'admin' } as User;
 
+  /** Usuario que devuelve la búsqueda por email (null = email libre). */
+  let conEseEmail: Partial<User> | null;
+
   beforeEach(async () => {
+    conEseEmail = null;
+    const porId = jest.fn();
     repo = {
       find: jest.fn(),
-      findOne: jest.fn(),
-      exists: jest.fn().mockResolvedValue(false),
+      // La búsqueda por email (comprobar que esté libre) se responde aparte.
+      findOne: jest.fn((opciones: { where: { email?: string } }) =>
+        opciones.where.email !== undefined
+          ? Promise.resolve(conEseEmail)
+          : (porId(opciones) as Promise<User | null>),
+      ),
       count: jest.fn(),
       create: jest.fn((u: Partial<User>) => u),
       save: jest.fn((u: Partial<User>) => Promise.resolve({ ...u, id: 3 })),
-      update: jest.fn(),
-      delete: jest.fn(),
+      softRemove: jest.fn(),
     };
+    // Las pruebas configuran la búsqueda por id con repo.findOne.mockResolvedValue.
+    repo.findOne.mockResolvedValue = (valor: unknown) =>
+      porId.mockResolvedValue(valor);
 
     const module: TestingModule = await Test.createTestingModule({
       providers: [
@@ -66,7 +75,7 @@ describe('UsuariosService', () => {
     });
 
     it('rechaza un email ya registrado', async () => {
-      repo.exists.mockResolvedValue(true);
+      conEseEmail = admin;
 
       await expect(
         service.create({
@@ -85,10 +94,8 @@ describe('UsuariosService', () => {
 
       await service.update(2, { rol: 'viewer', password: 'otra-clave-12' });
 
-      const [[id, cambios]] = repo.update.mock.calls as [
-        [number, Partial<User>],
-      ];
-      expect(id).toBe(2);
+      const [[cambios]] = repo.save.mock.calls as [[Partial<User>]];
+      expect(cambios.id).toBe(2);
       expect(cambios.rol).toBe('viewer');
       expect(await bcrypt.compare('otra-clave-12', cambios.passwordHash!)).toBe(
         true,
@@ -102,7 +109,7 @@ describe('UsuariosService', () => {
       await expect(service.update(1, { rol: 'staff' })).rejects.toThrow(
         'último administrador',
       );
-      expect(repo.update).not.toHaveBeenCalled();
+      expect(repo.save).not.toHaveBeenCalled();
     });
 
     it('permite degradar a un admin si quedan otros', async () => {
@@ -111,12 +118,12 @@ describe('UsuariosService', () => {
 
       await service.update(1, { rol: 'staff' });
 
-      expect(repo.update).toHaveBeenCalledWith(1, { rol: 'staff' });
+      expect(repo.save).toHaveBeenCalledWith({ id: 1, rol: 'staff' });
     });
 
     it('rechaza cambiar a un email que ya usa otro usuario', async () => {
       repo.findOne.mockResolvedValue(staff);
-      repo.exists.mockResolvedValue(true);
+      conEseEmail = admin;
 
       await expect(
         service.update(2, { email: 'admin@test.local' }),
@@ -135,7 +142,7 @@ describe('UsuariosService', () => {
   describe('remove', () => {
     it('no permite eliminarse a uno mismo', async () => {
       await expect(service.remove(1, 1)).rejects.toThrow(BadRequestException);
-      expect(repo.delete).not.toHaveBeenCalled();
+      expect(repo.softRemove).not.toHaveBeenCalled();
     });
 
     it('no permite eliminar al último admin', async () => {
@@ -147,11 +154,23 @@ describe('UsuariosService', () => {
       );
     });
 
-    it('elimina a otro usuario', async () => {
+    it('rechaza el email de un usuario eliminado, que se conserva', async () => {
+      conEseEmail = { ...staff, fechaEliminacion: new Date() };
+
+      await expect(
+        service.create({
+          email: 'staff@test.local',
+          password: 'clave-segura-1',
+          rol: 'staff',
+        }),
+      ).rejects.toThrow('usuario eliminado');
+    });
+
+    it('elimina (borrado lógico) a otro usuario', async () => {
       repo.findOne.mockResolvedValue(staff);
 
       await expect(service.remove(2, 1)).resolves.toEqual({ deleted: true });
-      expect(repo.delete).toHaveBeenCalledWith(2);
+      expect(repo.softRemove).toHaveBeenCalledWith({ id: 2 });
     });
   });
 });

@@ -5,612 +5,663 @@ import {
   NotFoundException,
 } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
-import { InjectRepository } from '@nestjs/typeorm';
+import { InjectDataSource } from '@nestjs/typeorm';
 import {
-  FindOptionsWhere,
+  DataSource,
+  EntityManager,
   In,
   LessThan,
   MoreThan,
   Not,
-  Repository,
+  QueryFailedError,
 } from 'typeorm';
+import { multiplicar, sumar } from '../common/dinero';
+import { hoy, noches, seSolapan, toDia } from '../common/fechas';
 import { Comida } from '../comidas/entities/comida.entity';
 import { Habitacione } from '../habitaciones/entities/habitacione.entity';
-import { CreateReservacioneDto } from './dto/create-reservacione.dto';
+import { conMotivo } from '../historial/contexto';
+import { HistorialCambio } from '../historial/historial-cambio.entity';
+import { HistorialService } from '../historial/historial.service';
+import { AprobarReservaDto } from './dto/cambio-estado.dto';
+import {
+  ComidaAsignadaDto,
+  CreateReservacioneDto,
+} from './dto/create-reservacione.dto';
 import { UpdateReservacioneDto } from './dto/update-reservacione.dto';
-import { ComidaAsignada, Reservacione } from './entities/reservacione.entity';
+import { ReservaComida } from './entities/reserva-comida.entity';
+import { ReservaHabitacion } from './entities/reserva-habitacion.entity';
+import { EstadoReserva, Reservacione } from './entities/reservacione.entity';
+import { ESTADOS_ABIERTOS } from './precios-reserva.service';
 
-type EstadoReserva = Reservacione['estado'];
+/** Estados que ocupan el campamento en exclusiva: solo uno por fecha. */
+export const ESTADOS_EXCLUSIVOS: EstadoReserva[] = ['A', 'F'];
 
-/**
- * Estados que ocupan habitaciones y plazas del campamento.
- * Las reservas rechazadas (R) y canceladas (C) no bloquean nada.
- */
-export const ESTADOS_QUE_OCUPAN: readonly EstadoReserva[] = ['P', 'A', 'F'];
+export interface ResumenReserva {
+  id: number;
+  nombreIglesia: string;
+  fechaInicio: string;
+  fechaFin: string;
+  estado: EstadoReserva;
+}
 
-/** Transiciones de estado permitidas. R, C y F son estados finales. */
-const TRANSICIONES_PERMITIDAS: Record<EstadoReserva, EstadoReserva[]> = {
-  P: ['A', 'R', 'C'],
-  A: ['C', 'F'],
-  R: [],
-  C: [],
-  F: [],
-};
+export interface ResultadoAprobacion {
+  reserva: Reservacione;
+  rechazadas: number[];
+  pendientesBloqueadas: ResumenReserva[];
+}
 
-/** Normaliza una fecha (string ISO o Date) a 'YYYY-MM-DD'. */
-function toDia(fecha: string | Date): string {
-  return fecha instanceof Date
-    ? fecha.toISOString().slice(0, 10)
-    : String(fecha).slice(0, 10);
+const claveComida = (linea: {
+  fecha: string;
+  tipoMenu: string;
+  ordenDia: number;
+}) => `${toDia(linea.fecha)}|${linea.tipoMenu}|${linea.ordenDia}`;
+
+function resumen(reserva: Reservacione): ResumenReserva {
+  return {
+    id: reserva.id,
+    nombreIglesia: reserva.nombreIglesia,
+    fechaInicio: toDia(reserva.fechaInicio),
+    fechaFin: toDia(reserva.fechaFin),
+    estado: reserva.estado,
+  };
+}
+
+/** Violación de la restricción de exclusión de fechas en PostgreSQL. */
+function esChoqueDeFechas(error: unknown): boolean {
+  return (
+    error instanceof QueryFailedError &&
+    (error.driverError as { code?: string } | undefined)?.code === '23P01'
+  );
 }
 
 /**
- * Las estancias se modelan como intervalos semiabiertos [fechaInicio, fechaFin):
- * el día de fechaFin es el de salida y no ocupa noche. Por eso una reserva que
- * termina el día X y otra que empieza el día X NO se solapan (check-out y
- * check-in el mismo día están permitidos).
+ * Reglas del negocio:
+ * - Varias iglesias pueden solicitar (P) fechas que se cruzan, pero solo una
+ *   reserva aprobada o finalizada (A/F) puede ocupar cada fecha.
+ * - Cada habitación y comida de una reserva guarda el precio y las condiciones
+ *   del momento en que se añadió.
+ * - Una reserva terminada (fecha de salida pasada o F), rechazada o cancelada
+ *   ya no se modifica.
+ * - El estado cambia solo con aprobar, rechazar, cancelar y finalizar.
  */
-function seSolapan(
-  inicioA: string,
-  finA: string,
-  inicioB: string,
-  finB: string,
-): boolean {
-  return inicioA < finB && inicioB < finA;
-}
-
 @Injectable()
 export class ReservacionesService {
   constructor(
-    @InjectRepository(Reservacione)
-    private readonly reservacionRepository: Repository<Reservacione>,
-    @InjectRepository(Comida)
-    private readonly comidaRepository: Repository<Comida>,
-    @InjectRepository(Habitacione)
-    private readonly habitacionRepository: Repository<Habitacione>,
+    @InjectDataSource() private readonly dataSource: DataSource,
+    private readonly historialService: HistorialService,
     private readonly configService: ConfigService,
   ) {}
 
-  private async resolveComidas(ids: number[] = []): Promise<Comida[]> {
-    if (!ids.length) {
-      return [];
-    }
+  // ---------------------------------------------------------------- lectura
 
-    const comidas = await this.comidaRepository.findBy({ id: In(ids) });
-    if (comidas.length !== ids.length) {
-      const idsEncontrados = comidas.map((comida) => comida.id);
-      const missing = ids.find((id) => !idsEncontrados.includes(id));
-      throw new NotFoundException(
-        `No se encontró la comida con id ${missing ?? ids[0]}`,
-      );
-    }
-
-    return comidas;
-  }
-
-  private async resolveHabitaciones(
-    ids: number[] = [],
-  ): Promise<Habitacione[]> {
-    if (!ids.length) {
-      return [];
-    }
-
-    const habitaciones = await this.habitacionRepository.findBy({
-      id: In(ids),
+  async findAll(): Promise<Reservacione[]> {
+    const reservas = await this.dataSource.getRepository(Reservacione).find({
+      relations: { habitaciones: true, comidas: true },
+      order: { id: 'ASC' },
     });
-    if (habitaciones.length !== ids.length) {
-      const idsEncontrados = habitaciones.map((habitacion) => habitacion.id);
-      const missing = ids.find((id) => !idsEncontrados.includes(id));
-      throw new NotFoundException(
-        `No se encontró la habitación con id ${missing ?? ids[0]}`,
+    return reservas.map((reserva) => this.conCostos(reserva));
+  }
+
+  async findOne(id: number, manager?: EntityManager): Promise<Reservacione> {
+    const reserva = await this.cargar(manager ?? this.dataSource.manager, id);
+    return this.conCostos(reserva);
+  }
+
+  /** Reservas no rechazadas ni canceladas cuyas fechas se cruzan con esta. */
+  async conflictos(id: number): Promise<ResumenReserva[]> {
+    const reserva = await this.cargar(this.dataSource.manager, id, false);
+    const solapadas = await this.solapadas(
+      this.dataSource.manager,
+      reserva.fechaInicio,
+      reserva.fechaFin,
+      ['P', 'A', 'F'],
+      reserva.id,
+    );
+    return solapadas.map(resumen);
+  }
+
+  async historial(id: number): Promise<HistorialCambio[]> {
+    await this.cargar(this.dataSource.manager, id, false, true);
+    return this.historialService.deReserva(id);
+  }
+
+  // ------------------------------------------------------- crear y editar
+
+  async create(dto: CreateReservacioneDto): Promise<Reservacione> {
+    this.validarTextos(
+      dto.nombreIglesia,
+      dto.nombreContacto,
+      dto.telefonoContacto,
+    );
+    this.validarFechas(dto.fechaInicio, dto.fechaFin, true);
+    this.validarCapacidad(dto.cantPersonas);
+
+    return this.dataSource.transaction(async (manager) => {
+      const habitaciones = await this.lineasHabitacion(
+        manager,
+        dto.habitacionesIds ?? [],
+      );
+      const comidas = await this.lineasComida(
+        manager,
+        dto.comidasAsignadas ?? [],
+        dto.fechaInicio,
+        dto.fechaFin,
+      );
+
+      const reserva = manager.create(Reservacione, {
+        nombreIglesia: dto.nombreIglesia.trim(),
+        nombreContacto: dto.nombreContacto.trim(),
+        telefonoContacto: dto.telefonoContacto.trim(),
+        emailContacto: dto.emailContacto?.trim() ?? null,
+        fechaInicio: toDia(dto.fechaInicio),
+        fechaFin: toDia(dto.fechaFin),
+        cantPersonas: dto.cantPersonas,
+        observaciones: dto.observaciones?.trim() ?? null,
+        estado: 'P',
+        habitaciones,
+        comidas,
+      });
+      const guardada = await manager.save(reserva);
+      return this.findOne(guardada.id, manager);
+    });
+  }
+
+  async update(id: number, dto: UpdateReservacioneDto): Promise<Reservacione> {
+    if (dto.estado !== undefined) {
+      throw new BadRequestException(
+        'El estado no se cambia con PATCH: usa POST /reservaciones/:id/aprobar, /rechazar, /cancelar o /finalizar',
       );
     }
 
-    return habitaciones;
+    return this.dataSource.transaction(async (manager) => {
+      const actual = await this.cargar(manager, id);
+      this.asegurarAbierta(actual);
+
+      const fechaInicio = toDia(dto.fechaInicio ?? actual.fechaInicio);
+      const fechaFin = toDia(dto.fechaFin ?? actual.fechaFin);
+      const fechasCambian =
+        fechaInicio !== toDia(actual.fechaInicio) ||
+        fechaFin !== toDia(actual.fechaFin);
+      if (fechasCambian) {
+        this.validarFechas(
+          fechaInicio,
+          fechaFin,
+          fechaInicio !== toDia(actual.fechaInicio),
+        );
+      }
+
+      const nombreIglesia = dto.nombreIglesia ?? actual.nombreIglesia;
+      const nombreContacto = dto.nombreContacto ?? actual.nombreContacto;
+      const telefonoContacto = dto.telefonoContacto ?? actual.telefonoContacto;
+      this.validarTextos(nombreIglesia, nombreContacto, telefonoContacto);
+      if (dto.cantPersonas !== undefined) {
+        this.validarCapacidad(dto.cantPersonas);
+      }
+
+      if (actual.estado === 'A' && fechasCambian) {
+        await this.asegurarFechasLibres(manager, fechaInicio, fechaFin, id);
+      }
+
+      // Habitaciones: las que siguen conservan su precio; las nuevas toman el vigente.
+      let habitaciones = actual.habitaciones;
+      if (dto.habitacionesIds !== undefined) {
+        const pedidas = new Set(dto.habitacionesIds);
+        const quitar = habitaciones.filter((l) => !pedidas.has(l.habitacionId));
+        const siguen = habitaciones.filter((l) => pedidas.has(l.habitacionId));
+        const nuevasIds = dto.habitacionesIds.filter(
+          (hid) => !siguen.some((l) => l.habitacionId === hid),
+        );
+        await manager.remove(quitar);
+        habitaciones = [
+          ...siguen,
+          ...(await this.lineasHabitacion(manager, nuevasIds)),
+        ];
+      }
+
+      // Plan de comidas: igual criterio, por turno (fecha + tipo + orden) y comida.
+      let comidas = actual.comidas;
+      if (dto.comidasAsignadas !== undefined) {
+        const pedidas = new Map(
+          dto.comidasAsignadas.map((a) => [claveComida(a), a]),
+        );
+        const siguen = comidas.filter(
+          (l) => pedidas.get(claveComida(l))?.comidaId === l.comidaId,
+        );
+        const quitar = comidas.filter((l) => !siguen.includes(l));
+        const nuevas = dto.comidasAsignadas.filter(
+          (a) => !siguen.some((l) => claveComida(l) === claveComida(a)),
+        );
+        await manager.remove(quitar);
+        comidas = [
+          ...siguen,
+          ...(await this.lineasComida(manager, nuevas, fechaInicio, fechaFin)),
+        ];
+        this.validarTurnosUnicos(comidas);
+      }
+      this.validarComidasEnRango(comidas, fechaInicio, fechaFin);
+
+      Object.assign(actual, {
+        nombreIglesia: nombreIglesia.trim(),
+        nombreContacto: nombreContacto.trim(),
+        telefonoContacto: telefonoContacto.trim(),
+        emailContacto:
+          dto.emailContacto !== undefined
+            ? (dto.emailContacto?.trim() ?? null)
+            : actual.emailContacto,
+        observaciones:
+          dto.observaciones !== undefined
+            ? (dto.observaciones?.trim() ?? null)
+            : actual.observaciones,
+        fechaInicio,
+        fechaFin,
+        cantPersonas: dto.cantPersonas ?? actual.cantPersonas,
+        habitaciones,
+        comidas,
+      });
+
+      await this.guardar(manager, actual);
+      return this.findOne(id, manager);
+    });
   }
+
+  // ----------------------------------------------------------------- estado
 
   /**
-   * Comprueba fechas y duplicados de las comidas asignadas. El tipo de menú,
-   * el orden del día y el id de la comida ya los valida el DTO.
+   * Aprueba una solicitud pendiente. Falla si las fechas ya están ocupadas por
+   * otra aprobada o finalizada. Las pendientes que se cruzan y vienen en
+   * `rechazarIds` se rechazan; el resto quedan pendientes y bloqueadas.
    */
-  private validateComidasAsignadas(
-    comidasAsignadas: ComidaAsignada[] = [],
+  async aprobar(
+    id: number,
+    dto: AprobarReservaDto,
+  ): Promise<ResultadoAprobacion> {
+    return this.dataSource.transaction(async (manager) => {
+      const reserva = await this.cargar(manager, id, false);
+      this.asegurarEstado(reserva, ['P'], 'aprobar');
+      this.asegurarNoTerminada(reserva);
+      await this.asegurarFechasLibres(
+        manager,
+        reserva.fechaInicio,
+        reserva.fechaFin,
+        id,
+      );
+
+      const pendientes = await this.solapadas(
+        manager,
+        reserva.fechaInicio,
+        reserva.fechaFin,
+        ['P'],
+        id,
+      );
+      const rechazarIds = new Set(dto.rechazarIds ?? []);
+      for (const rid of rechazarIds) {
+        if (!pendientes.some((p) => p.id === rid)) {
+          throw new BadRequestException(
+            `La reserva ${rid} no es una solicitud pendiente que se cruce con la reserva ${id}`,
+          );
+        }
+      }
+
+      const motivoRechazo =
+        dto.motivoRechazo?.trim() ||
+        `Las fechas se asignaron a la reserva ${id} (${reserva.nombreIglesia})`;
+      for (const pendiente of pendientes.filter((p) => rechazarIds.has(p.id))) {
+        pendiente.estado = 'R';
+        pendiente.motivoEstado = motivoRechazo;
+        await conMotivo(motivoRechazo, () => manager.save(pendiente));
+      }
+
+      reserva.estado = 'A';
+      reserva.motivoEstado = null;
+      await conMotivo('Reserva aprobada', () => this.guardar(manager, reserva));
+
+      return {
+        reserva: await this.findOne(id, manager),
+        rechazadas: [...rechazarIds],
+        pendientesBloqueadas: pendientes
+          .filter((p) => !rechazarIds.has(p.id))
+          .map(resumen),
+      };
+    });
+  }
+
+  rechazar(id: number, motivo: string): Promise<Reservacione> {
+    return this.cambiarEstado(id, ['P'], 'R', 'rechazar', motivo.trim());
+  }
+
+  cancelar(id: number, motivo: string): Promise<Reservacione> {
+    return this.cambiarEstado(id, ['P', 'A'], 'C', 'cancelar', motivo.trim());
+  }
+
+  finalizar(id: number): Promise<Reservacione> {
+    return this.cambiarEstado(id, ['A'], 'F', 'finalizar');
+  }
+
+  /** Borrado lógico: la reserva y su historial se conservan. */
+  async remove(id: number): Promise<{ deleted: boolean }> {
+    await this.dataSource.transaction(async (manager) => {
+      const reserva = await this.cargar(manager, id, false);
+      await manager.softRemove(reserva);
+    });
+    return { deleted: true };
+  }
+
+  // ---------------------------------------------------------------- ayudas
+
+  private async cambiarEstado(
+    id: number,
+    desde: EstadoReserva[],
+    hacia: EstadoReserva,
+    accion: string,
+    motivo?: string,
+  ): Promise<Reservacione> {
+    return this.dataSource.transaction(async (manager) => {
+      const reserva = await this.cargar(manager, id, false);
+      this.asegurarEstado(reserva, desde, accion);
+      if (hacia === 'C') this.asegurarNoTerminada(reserva);
+      if (hacia === 'F' && toDia(reserva.fechaInicio) > hoy()) {
+        throw new BadRequestException(
+          'No se puede finalizar una reserva cuya estancia aún no ha empezado',
+        );
+      }
+      reserva.estado = hacia;
+      reserva.motivoEstado = motivo ?? null;
+      await conMotivo(motivo ?? `Reserva: ${accion}`, () =>
+        manager.save(reserva),
+      );
+      return this.findOne(id, manager);
+    });
+  }
+
+  private async cargar(
+    manager: EntityManager,
+    id: number,
+    conLineas = true,
+    conEliminadas = false,
+  ): Promise<Reservacione> {
+    const reserva = await manager.findOne(Reservacione, {
+      where: { id },
+      relations: conLineas ? { habitaciones: true, comidas: true } : {},
+      withDeleted: conEliminadas,
+    });
+    if (!reserva) {
+      throw new NotFoundException(`No se encontró la reserva con id ${id}`);
+    }
+    return reserva;
+  }
+
+  /** Guarda traduciendo a 409 el choque de fechas que detecta PostgreSQL. */
+  private async guardar(
+    manager: EntityManager,
+    reserva: Reservacione,
+  ): Promise<void> {
+    try {
+      await manager.save(reserva);
+    } catch (error) {
+      if (esChoqueDeFechas(error)) {
+        throw new ConflictException(
+          'Las fechas ya están ocupadas por otra reserva aprobada',
+        );
+      }
+      throw error;
+    }
+  }
+
+  private async solapadas(
+    manager: EntityManager,
     fechaInicio: string,
     fechaFin: string,
-  ): void {
-    const fechaInicioDate = new Date(fechaInicio);
-    const fechaFinDate = new Date(fechaFin);
-    const seen = new Set<string>();
+    estados: EstadoReserva[],
+    excluirId?: number,
+  ): Promise<Reservacione[]> {
+    const inicio = toDia(fechaInicio);
+    const fin = toDia(fechaFin);
+    const candidatas = await manager.find(Reservacione, {
+      where: {
+        estado: In(estados),
+        fechaInicio: LessThan(fin),
+        fechaFin: MoreThan(inicio),
+        ...(excluirId !== undefined ? { id: Not(excluirId) } : {}),
+      },
+      order: { id: 'ASC' },
+    });
+    return candidatas.filter((r) =>
+      seSolapan(inicio, fin, toDia(r.fechaInicio), toDia(r.fechaFin)),
+    );
+  }
 
-    for (const asignacion of comidasAsignadas) {
-      const fechaAsignacion = new Date(asignacion.fecha);
-      if (fechaAsignacion < fechaInicioDate || fechaAsignacion > fechaFinDate) {
-        throw new BadRequestException(
-          `La comida asignada en la fecha ${asignacion.fecha} debe estar dentro del rango de la reserva`,
-        );
-      }
-
-      const clave = `${asignacion.fecha}-${asignacion.tipoMenu}-${asignacion.ordenDia}`;
-      if (seen.has(clave)) {
-        throw new BadRequestException(
-          `La combinación fecha/tipo/orden ${clave} está duplicada`,
-        );
-      }
-      seen.add(clave);
+  private async asegurarFechasLibres(
+    manager: EntityManager,
+    fechaInicio: string,
+    fechaFin: string,
+    excluirId: number,
+  ): Promise<void> {
+    const ocupadas = await this.solapadas(
+      manager,
+      fechaInicio,
+      fechaFin,
+      ESTADOS_EXCLUSIVOS,
+      excluirId,
+    );
+    if (ocupadas.length > 0) {
+      const [primera] = ocupadas;
+      throw new ConflictException({
+        statusCode: 409,
+        error: 'Conflict',
+        message: `Las fechas ya están ocupadas por la reserva ${primera.id} (${primera.nombreIglesia}, del ${toDia(primera.fechaInicio)} al ${toDia(primera.fechaFin)}, estado ${primera.estado})`,
+        reservasOcupantes: ocupadas.map(resumen),
+      });
     }
   }
 
+  private asegurarEstado(
+    reserva: Reservacione,
+    permitidos: EstadoReserva[],
+    accion: string,
+  ): void {
+    if (!permitidos.includes(reserva.estado)) {
+      throw new BadRequestException(
+        `No se puede ${accion} la reserva ${reserva.id}: está en estado ${reserva.estado} (se requiere ${permitidos.join(' o ')})`,
+      );
+    }
+  }
+
+  private asegurarNoTerminada(reserva: Reservacione): void {
+    if (toDia(reserva.fechaFin) < hoy()) {
+      throw new BadRequestException(
+        `La reserva ${reserva.id} ya terminó (${toDia(reserva.fechaFin)}): sus datos y precios quedan congelados`,
+      );
+    }
+  }
+
+  /** Solo se editan reservas pendientes o aprobadas que no han terminado. */
+  private asegurarAbierta(reserva: Reservacione): void {
+    if (!ESTADOS_ABIERTOS.includes(reserva.estado)) {
+      throw new BadRequestException(
+        `La reserva ${reserva.id} está cerrada (estado ${reserva.estado}): sus datos y precios quedan congelados`,
+      );
+    }
+    this.asegurarNoTerminada(reserva);
+  }
+
+  private validarTextos(...valores: string[]): void {
+    const campos = [
+      'nombre de la iglesia',
+      'nombre del contacto',
+      'teléfono de contacto',
+    ];
+    valores.forEach((valor, i) => {
+      if (!valor?.trim()) {
+        throw new BadRequestException(`El ${campos[i]} es obligatorio`);
+      }
+    });
+  }
+
   /**
-   * Verifica que cada comida asignada coincida con su tipo de menú usando las
-   * comidas ya cargadas por resolveComidas (sin consultas adicionales).
+   * Límite opcional (`campamento.capacidadMaximaTotal` en config.yaml). Como
+   * solo hay una reserva por fecha, equivale a un máximo de personas por reserva.
    */
-  private resolveComidasAsignadas(
-    comidasAsignadas: ComidaAsignada[] = [],
-    comidas: Comida[],
-  ): ComidaAsignada[] {
-    const porId = new Map(comidas.map((comida) => [comida.id, comida]));
+  private validarCapacidad(cantPersonas: number): void {
+    const maximo = this.configService.get<number>(
+      'campamento.capacidadMaximaTotal',
+    );
+    if (maximo !== undefined && maximo !== null && cantPersonas > maximo) {
+      throw new BadRequestException(
+        `El campamento admite como máximo ${maximo} personas (se pidieron ${cantPersonas})`,
+      );
+    }
+  }
 
-    return comidasAsignadas.map((asignacion) => {
-      const comida = porId.get(asignacion.comidaId);
+  private validarFechas(
+    fechaInicio: string,
+    fechaFin: string,
+    inicioNoPuedeSerPasado: boolean,
+  ): void {
+    const inicio = toDia(fechaInicio);
+    const fin = toDia(fechaFin);
+    if (inicio >= fin) {
+      throw new BadRequestException(
+        'La fecha de fin debe ser posterior a la de inicio',
+      );
+    }
+    if (inicioNoPuedeSerPasado && inicio < hoy()) {
+      throw new BadRequestException(
+        `No se pueden reservar fechas pasadas (hoy es ${hoy()})`,
+      );
+    }
+  }
 
+  private async lineasHabitacion(
+    manager: EntityManager,
+    ids: number[],
+  ): Promise<ReservaHabitacion[]> {
+    if (ids.length === 0) return [];
+    const habitaciones = await manager.findBy(Habitacione, { id: In(ids) });
+    return ids.map((hid) => {
+      const habitacion = habitaciones.find((h) => h.id === hid);
+      if (!habitacion) {
+        throw new NotFoundException(
+          `No se encontró la habitación con id ${hid}`,
+        );
+      }
+      if (!habitacion.activo) {
+        throw new BadRequestException(
+          `La habitación "${habitacion.nombre}" (id ${hid}) está inactiva y no se puede reservar`,
+        );
+      }
+      return manager.create(ReservaHabitacion, {
+        habitacionId: habitacion.id,
+        nombre: habitacion.nombre,
+        capacidadMax: habitacion.capacidadMax,
+        aireAcondicionado: habitacion.aireAcondicionado,
+        precioNoche: habitacion.precioActual,
+      });
+    });
+  }
+
+  private async lineasComida(
+    manager: EntityManager,
+    asignaciones: ComidaAsignadaDto[],
+    fechaInicio: string,
+    fechaFin: string,
+  ): Promise<ReservaComida[]> {
+    if (asignaciones.length === 0) return [];
+    const ids = [...new Set(asignaciones.map((a) => a.comidaId))];
+    const comidas = await manager.findBy(Comida, { id: In(ids) });
+
+    const lineas = asignaciones.map((asignacion) => {
+      const comida = comidas.find((c) => c.id === asignacion.comidaId);
       if (!comida) {
         throw new NotFoundException(
           `No se encontró la comida con id ${asignacion.comidaId}`,
         );
       }
-
+      if (!comida.activo) {
+        throw new BadRequestException(
+          `La comida "${comida.nombre}" (id ${comida.id}) está inactiva y no se puede reservar`,
+        );
+      }
       if (comida.tipoMenu !== asignacion.tipoMenu) {
         throw new BadRequestException(
-          `La comida ${comida.id} no coincide con el tipo ${asignacion.tipoMenu}`,
+          `La comida ${comida.id} es de tipo ${comida.tipoMenu}, no ${asignacion.tipoMenu}`,
         );
       }
-
-      return {
-        fecha: asignacion.fecha,
+      return manager.create(ReservaComida, {
+        comidaId: comida.id,
+        fecha: toDia(asignacion.fecha),
         tipoMenu: asignacion.tipoMenu,
         ordenDia: asignacion.ordenDia,
-        comidaId: comida.id,
-      };
+        numeroItem: comida.numeroItem,
+        nombre: comida.nombre,
+        descripcion: comida.descripcion ?? null,
+        precioPersona: comida.precioActual,
+      });
     });
+
+    this.validarTurnosUnicos(lineas);
+    this.validarComidasEnRango(lineas, fechaInicio, fechaFin);
+    return lineas;
   }
 
-  /**
-   * Rechaza comidas o habitaciones inactivas. `idsPermitidos` son los que la
-   * reserva ya tenía: se pueden conservar aunque se hayan desactivado después.
-   */
-  private validateActivos(
-    comidas: Comida[],
-    habitaciones: Habitacione[],
-    comidasPrevias: number[] = [],
-    habitacionesPrevias: number[] = [],
+  private validarTurnosUnicos(lineas: ReservaComida[]): void {
+    const vistas = new Set<string>();
+    for (const linea of lineas) {
+      const clave = claveComida(linea);
+      if (vistas.has(clave)) {
+        throw new BadRequestException(
+          `El turno ${clave.replaceAll('|', ' / ')} está repetido en el plan de comidas`,
+        );
+      }
+      vistas.add(clave);
+    }
+  }
+
+  /** Las comidas van del día de entrada al de salida, ambos incluidos. */
+  private validarComidasEnRango(
+    lineas: ReservaComida[],
+    fechaInicio: string,
+    fechaFin: string,
   ): void {
-    const comidaInactiva = comidas.find(
-      (comida) => !comida.activo && !comidasPrevias.includes(comida.id),
+    const fuera = lineas.find(
+      (l) =>
+        toDia(l.fecha) < toDia(fechaInicio) || toDia(l.fecha) > toDia(fechaFin),
     );
-    if (comidaInactiva) {
+    if (fuera) {
       throw new BadRequestException(
-        `La comida "${comidaInactiva.nombre}" (id ${comidaInactiva.id}) está inactiva y no se puede reservar`,
-      );
-    }
-
-    const habitacionInactiva = habitaciones.find(
-      (habitacion) =>
-        !habitacion.activo && !habitacionesPrevias.includes(habitacion.id),
-    );
-    if (habitacionInactiva) {
-      throw new BadRequestException(
-        `La habitación "${habitacionInactiva.nombre}" (id ${habitacionInactiva.id}) está inactiva y no se puede reservar`,
+        `La comida del ${toDia(fuera.fecha)} queda fuera de la estancia (${toDia(fechaInicio)} a ${toDia(fechaFin)}): ajusta comidasAsignadas`,
       );
     }
   }
 
-  private validateTransicion(
-    origen: EstadoReserva,
-    destino: EstadoReserva,
-  ): void {
-    if (origen === destino) {
-      return;
+  /** Añade noches, subtotales y total calculados con los precios guardados. */
+  private conCostos(reserva: Reservacione): Reservacione {
+    const n = noches(reserva.fechaInicio, reserva.fechaFin);
+    const habitaciones = [...(reserva.habitaciones ?? [])].sort(
+      (a, b) => a.habitacionId - b.habitacionId,
+    );
+    const comidas = [...(reserva.comidas ?? [])].sort((a, b) =>
+      claveComida(a).localeCompare(claveComida(b)),
+    );
+
+    for (const linea of habitaciones) {
+      linea.noches = n;
+      linea.subtotal = multiplicar(linea.precioNoche, n);
+    }
+    for (const linea of comidas) {
+      linea.personas = reserva.cantPersonas;
+      linea.subtotal = multiplicar(linea.precioPersona, reserva.cantPersonas);
     }
 
-    if (!TRANSICIONES_PERMITIDAS[origen]?.includes(destino)) {
-      throw new BadRequestException(
-        `No se puede cambiar el estado de la reserva de ${origen} a ${destino}`,
-      );
-    }
-  }
-
-  /**
-   * Reservas en estados que ocupan cuyas fechas se solapan con [inicio, fin).
-   * La consulta filtra de forma amplia y el filtro exacto se hace en memoria
-   * con las fechas normalizadas a 'YYYY-MM-DD'.
-   */
-  private async findReservasSolapadas(
-    inicio: string,
-    fin: string,
-    excluirId?: number,
-  ): Promise<Reservacione[]> {
-    const where: FindOptionsWhere<Reservacione> = {
-      estado: In([...ESTADOS_QUE_OCUPAN]),
-      fechaInicio: LessThan(fin),
-      fechaFin: MoreThan(inicio),
+    const totalHabitaciones = sumar(habitaciones.map((l) => l.subtotal!));
+    const totalComidas = sumar(comidas.map((l) => l.subtotal!));
+    reserva.habitaciones = habitaciones;
+    reserva.comidas = comidas;
+    reserva.costos = {
+      noches: n,
+      habitaciones: totalHabitaciones,
+      comidas: totalComidas,
+      total: sumar([totalHabitaciones, totalComidas]),
     };
-    if (excluirId !== undefined) {
-      where.id = Not(excluirId);
-    }
-
-    const candidatas = await this.reservacionRepository.find({
-      where,
-      relations: { habitaciones: true },
-    });
-
-    return candidatas.filter((reserva) =>
-      seSolapan(
-        inicio,
-        fin,
-        toDia(reserva.fechaInicio),
-        toDia(reserva.fechaFin),
-      ),
-    );
-  }
-
-  private validateHabitacionesLibres(
-    habitaciones: Habitacione[],
-    solapadas: Reservacione[],
-  ): void {
-    for (const habitacion of habitaciones) {
-      const choque = solapadas.find((reserva) =>
-        (reserva.habitaciones ?? []).some((h) => h.id === habitacion.id),
-      );
-      if (choque) {
-        throw new ConflictException(
-          `La habitación "${habitacion.nombre}" (id ${habitacion.id}) ya está ocupada por la reserva ${choque.id} (${choque.nombreIglesia}, del ${toDia(choque.fechaInicio)} al ${toDia(choque.fechaFin)})`,
-        );
-      }
-    }
-  }
-
-  /**
-   * La suma de personas de las reservas que ocupan no puede superar la
-   * capacidad total del campamento en ningún día de [inicio, fin). La
-   * ocupación solo puede subir cuando empieza una reserva, así que basta con
-   * revisar el día de inicio de la nueva y el de cada reserva solapada.
-   */
-  private validateCapacidad(
-    inicio: string,
-    fin: string,
-    cantPersonas: number,
-    solapadas: Reservacione[],
-  ): void {
-    const capacidad = Number(
-      this.configService.get<number>('campamento.capacidadMaximaTotal'),
-    );
-    if (!Number.isFinite(capacidad) || capacidad <= 0) {
-      return; // Sin capacidad configurada no se aplica límite.
-    }
-
-    const dias = new Set<string>([inicio]);
-    for (const reserva of solapadas) {
-      const inicioReserva = toDia(reserva.fechaInicio);
-      if (inicioReserva > inicio && inicioReserva < fin) {
-        dias.add(inicioReserva);
-      }
-    }
-
-    for (const dia of [...dias].sort()) {
-      const ocupadas = solapadas
-        .filter(
-          (reserva) =>
-            toDia(reserva.fechaInicio) <= dia && dia < toDia(reserva.fechaFin),
-        )
-        .reduce((total, reserva) => total + reserva.cantPersonas, 0);
-
-      if (ocupadas + cantPersonas > capacidad) {
-        throw new ConflictException(
-          `Se supera la capacidad máxima del campamento (${capacidad} personas) el día ${dia}: ya hay ${ocupadas} personas reservadas y esta reserva añade ${cantPersonas}`,
-        );
-      }
-    }
-  }
-
-  private async validateDisponibilidad(params: {
-    fechaInicio: string;
-    fechaFin: string;
-    cantPersonas: number;
-    habitaciones: Habitacione[];
-    comprobarHabitaciones: boolean;
-    comprobarCapacidad: boolean;
-    excluirId?: number;
-  }): Promise<void> {
-    if (!params.comprobarHabitaciones && !params.comprobarCapacidad) {
-      return;
-    }
-
-    const inicio = toDia(params.fechaInicio);
-    const fin = toDia(params.fechaFin);
-    const solapadas = await this.findReservasSolapadas(
-      inicio,
-      fin,
-      params.excluirId,
-    );
-
-    if (params.comprobarHabitaciones) {
-      this.validateHabitacionesLibres(params.habitaciones, solapadas);
-    }
-    if (params.comprobarCapacidad) {
-      this.validateCapacidad(inicio, fin, params.cantPersonas, solapadas);
-    }
-  }
-
-  async create(
-    createReservacioneDto: CreateReservacioneDto,
-  ): Promise<Reservacione> {
-    if (
-      !createReservacioneDto.nombreIglesia ||
-      !createReservacioneDto.nombreIglesia.trim()
-    ) {
-      throw new BadRequestException('El nombre de la iglesia es obligatorio');
-    }
-
-    if (
-      !createReservacioneDto.nombreContacto ||
-      !createReservacioneDto.nombreContacto.trim()
-    ) {
-      throw new BadRequestException('El nombre del contacto es obligatorio');
-    }
-
-    if (
-      !createReservacioneDto.telefonoContacto ||
-      !createReservacioneDto.telefonoContacto.trim()
-    ) {
-      throw new BadRequestException('El teléfono de contacto es obligatorio');
-    }
-
-    if (
-      !createReservacioneDto.cantPersonas ||
-      createReservacioneDto.cantPersonas < 80
-    ) {
-      throw new BadRequestException(
-        'La cantidad mínima de participantes es 80',
-      );
-    }
-
-    if (
-      new Date(createReservacioneDto.fechaInicio) >=
-      new Date(createReservacioneDto.fechaFin)
-    ) {
-      throw new BadRequestException(
-        'La fecha de fin debe ser posterior a la de inicio',
-      );
-    }
-
-    const estado = createReservacioneDto.estado ?? 'P';
-    if (estado !== 'P') {
-      throw new BadRequestException(
-        `Una reserva nueva solo puede crearse en estado P (pendiente), no en ${estado}`,
-      );
-    }
-
-    this.validateComidasAsignadas(
-      createReservacioneDto.comidasAsignadas ?? [],
-      createReservacioneDto.fechaInicio,
-      createReservacioneDto.fechaFin,
-    );
-
-    const comidaIds = Array.from(
-      new Set([
-        ...(createReservacioneDto.comidasIds ?? []),
-        ...(createReservacioneDto.comidasAsignadas ?? []).map(
-          (asignacion) => asignacion.comidaId,
-        ),
-      ]),
-    );
-
-    const comidas = await this.resolveComidas(comidaIds);
-    const comidasAsignadas = this.resolveComidasAsignadas(
-      createReservacioneDto.comidasAsignadas ?? [],
-      comidas,
-    );
-    const habitaciones = await this.resolveHabitaciones(
-      createReservacioneDto.habitacionesIds ?? [],
-    );
-
-    this.validateActivos(comidas, habitaciones);
-
-    await this.validateDisponibilidad({
-      fechaInicio: createReservacioneDto.fechaInicio,
-      fechaFin: createReservacioneDto.fechaFin,
-      cantPersonas: createReservacioneDto.cantPersonas,
-      habitaciones,
-      comprobarHabitaciones: habitaciones.length > 0,
-      comprobarCapacidad: true,
-    });
-
-    const reserva = this.reservacionRepository.create({
-      nombreIglesia: createReservacioneDto.nombreIglesia.trim(),
-      nombreContacto: createReservacioneDto.nombreContacto.trim(),
-      telefonoContacto: createReservacioneDto.telefonoContacto.trim(),
-      emailContacto: createReservacioneDto.emailContacto?.trim(),
-      fechaInicio: createReservacioneDto.fechaInicio,
-      fechaFin: createReservacioneDto.fechaFin,
-      cantPersonas: createReservacioneDto.cantPersonas,
-      observaciones: createReservacioneDto.observaciones?.trim(),
-      estado,
-      comidas,
-      habitaciones,
-      comidasAsignadas,
-    });
-
-    return this.reservacionRepository.save(reserva);
-  }
-
-  async findAll(): Promise<Reservacione[]> {
-    return this.reservacionRepository.find({
-      relations: {
-        comidas: true,
-        habitaciones: true,
-      },
-      order: { id: 'ASC' },
-    });
-  }
-
-  async findOne(id: number): Promise<Reservacione> {
-    const reserva = await this.reservacionRepository.findOne({
-      where: { id },
-      relations: {
-        comidas: true,
-        habitaciones: true,
-      },
-    });
-
-    if (!reserva) {
-      throw new NotFoundException(`No se encontró la reserva con id ${id}`);
-    }
-
     return reserva;
-  }
-
-  async update(
-    id: number,
-    updateReservacioneDto: UpdateReservacioneDto,
-  ): Promise<Reservacione> {
-    const actual = await this.findOne(id);
-    const nombreIglesia =
-      updateReservacioneDto.nombreIglesia ?? actual.nombreIglesia;
-    const nombreContacto =
-      updateReservacioneDto.nombreContacto ?? actual.nombreContacto;
-    const telefonoContacto =
-      updateReservacioneDto.telefonoContacto ?? actual.telefonoContacto;
-    const emailContacto =
-      updateReservacioneDto.emailContacto ?? actual.emailContacto;
-    const fechaInicio = updateReservacioneDto.fechaInicio ?? actual.fechaInicio;
-    const fechaFin = updateReservacioneDto.fechaFin ?? actual.fechaFin;
-    const cantPersonas =
-      updateReservacioneDto.cantPersonas ?? actual.cantPersonas;
-    const observaciones =
-      updateReservacioneDto.observaciones ?? actual.observaciones;
-    const estado = updateReservacioneDto.estado ?? actual.estado;
-
-    if (!nombreIglesia || !nombreIglesia.trim()) {
-      throw new BadRequestException('El nombre de la iglesia es obligatorio');
-    }
-
-    if (!nombreContacto || !nombreContacto.trim()) {
-      throw new BadRequestException('El nombre del contacto es obligatorio');
-    }
-
-    if (!telefonoContacto || !telefonoContacto.trim()) {
-      throw new BadRequestException('El teléfono de contacto es obligatorio');
-    }
-
-    if (cantPersonas < 80) {
-      throw new BadRequestException(
-        'La cantidad mínima de participantes es 80',
-      );
-    }
-
-    if (new Date(fechaInicio) >= new Date(fechaFin)) {
-      throw new BadRequestException(
-        'La fecha de fin debe ser posterior a la de inicio',
-      );
-    }
-
-    this.validateTransicion(actual.estado, estado);
-
-    this.validateComidasAsignadas(
-      updateReservacioneDto.comidasAsignadas ?? actual.comidasAsignadas ?? [],
-      fechaInicio,
-      fechaFin,
-    );
-
-    const comidasPrevias = (actual.comidas ?? []).map((c) => c.id);
-    const habitacionesPrevias = (actual.habitaciones ?? []).map((h) => h.id);
-
-    const comidaIds = Array.from(
-      new Set([
-        ...(updateReservacioneDto.comidasIds ?? comidasPrevias),
-        ...(
-          updateReservacioneDto.comidasAsignadas ??
-          actual.comidasAsignadas ??
-          []
-        ).map((asignacion) => asignacion.comidaId),
-      ]),
-    );
-
-    const comidas =
-      updateReservacioneDto.comidasIds !== undefined ||
-      updateReservacioneDto.comidasAsignadas !== undefined
-        ? await this.resolveComidas(comidaIds)
-        : actual.comidas;
-    const comidasAsignadas =
-      updateReservacioneDto.comidasAsignadas !== undefined
-        ? this.resolveComidasAsignadas(
-            updateReservacioneDto.comidasAsignadas,
-            comidas,
-          )
-        : actual.comidasAsignadas;
-    const habitaciones =
-      updateReservacioneDto.habitacionesIds !== undefined
-        ? await this.resolveHabitaciones(updateReservacioneDto.habitacionesIds)
-        : actual.habitaciones;
-
-    this.validateActivos(
-      comidas ?? [],
-      habitaciones ?? [],
-      comidasPrevias,
-      habitacionesPrevias,
-    );
-
-    // Solo se revisa disponibilidad si la reserva sigue ocupando y cambia algo
-    // que afecte a la ocupación; así editar datos de contacto no falla por
-    // conflictos antiguos que ya existieran en la base de datos.
-    const ocupa = ESTADOS_QUE_OCUPAN.includes(estado);
-    const fechasCambian =
-      toDia(fechaInicio) !== toDia(actual.fechaInicio) ||
-      toDia(fechaFin) !== toDia(actual.fechaFin);
-    const idsHabitaciones = (habitaciones ?? []).map((h) => h.id);
-    const habitacionesCambian =
-      idsHabitaciones.length !== habitacionesPrevias.length ||
-      idsHabitaciones.some((hid) => !habitacionesPrevias.includes(hid));
-
-    await this.validateDisponibilidad({
-      fechaInicio,
-      fechaFin,
-      cantPersonas,
-      habitaciones: habitaciones ?? [],
-      comprobarHabitaciones:
-        ocupa &&
-        idsHabitaciones.length > 0 &&
-        (fechasCambian || habitacionesCambian),
-      comprobarCapacidad:
-        ocupa && (fechasCambian || cantPersonas !== actual.cantPersonas),
-      excluirId: actual.id,
-    });
-
-    const payload = this.reservacionRepository.merge(actual, {
-      nombreIglesia: nombreIglesia.trim(),
-      nombreContacto: nombreContacto.trim(),
-      telefonoContacto: telefonoContacto.trim(),
-      emailContacto: emailContacto?.trim(),
-      fechaInicio,
-      fechaFin,
-      cantPersonas,
-      observaciones: observaciones?.trim(),
-      estado,
-      comidas,
-      habitaciones,
-      comidasAsignadas,
-    });
-
-    return this.reservacionRepository.save(payload);
-  }
-
-  async remove(id: number): Promise<{ deleted: boolean }> {
-    const result = await this.reservacionRepository.delete(id);
-
-    if (!result.affected || result.affected === 0) {
-      throw new NotFoundException(`No se encontró la reserva con id ${id}`);
-    }
-
-    return { deleted: true };
   }
 }

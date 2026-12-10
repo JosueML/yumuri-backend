@@ -77,7 +77,8 @@ export class UsuariosService {
     }
 
     if (Object.keys(cambios).length > 0) {
-      await this.userRepository.update(id, cambios);
+      // save (no update) para que el cambio quede en el historial.
+      await this.userRepository.save({ id, ...cambios });
     }
 
     return this.findOne(id);
@@ -95,7 +96,8 @@ export class UsuariosService {
       );
     }
 
-    await this.userRepository.delete(id);
+    // Borrado lógico: el usuario y su historial se conservan, pero ya no puede entrar.
+    await this.userRepository.softRemove({ id } as User);
     return { deleted: true };
   }
 
@@ -104,7 +106,16 @@ export class UsuariosService {
   }
 
   private async asegurarEmailLibre(email: string): Promise<void> {
-    if (await this.userRepository.exists({ where: { email } })) {
+    const existente = await this.userRepository.findOne({
+      where: { email },
+      withDeleted: true,
+    });
+    if (existente?.fechaEliminacion) {
+      throw new ConflictException(
+        `El email ${email} pertenece a un usuario eliminado (id ${existente.id}); se conserva por trazabilidad`,
+      );
+    }
+    if (existente) {
       throw new ConflictException(`Ya existe un usuario con el email ${email}`);
     }
   }

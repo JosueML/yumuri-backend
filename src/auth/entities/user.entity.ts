@@ -1,6 +1,7 @@
 import {
   Column,
   CreateDateColumn,
+  DeleteDateColumn,
   Entity,
   PrimaryGeneratedColumn,
   UpdateDateColumn,
@@ -30,4 +31,7 @@ export class User {
 
   @UpdateDateColumn()
   fechaModificacion: Date;
+
+  @DeleteDateColumn()
+  fechaEliminacion?: Date | null;
 }

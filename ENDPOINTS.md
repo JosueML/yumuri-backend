@@ -243,7 +243,8 @@ PATCH /comidas/1
 #### Errores
 
 - `404`: id inexistente
-- `400`: datos inválidos, se envió `numeroItem`, o se intenta cambiar `tipoMenu` de una comida que ya está asignada a días de alguna reserva (crear un ítem nuevo y desactivar este)
+- `400`: datos inválidos, se envió `numeroItem`, o se intenta cambiar `tipoMenu` de una comida que está en el plan de una reserva abierta (crear un ítem nuevo y desactivar este)
+- `409`: cambia `precioActual` y faltan decisiones para reservas afectadas (ver [Cambios de precio](#7-cambios-de-precio-y-reservas))
 
 ### 1.5 Eliminar una comida
 
@@ -262,7 +263,9 @@ DELETE /comidas/:id
 #### Errores
 
 - `404`: id inexistente
-- `409`: la comida está en uso en alguna reserva (por relación o en `comidasAsignadas`). Usar `PATCH` con `"activo": false` para retirarla del menú
+- `409`: la comida está en una reserva abierta (pendiente o aprobada que no ha terminado). Usar `PATCH` con `"activo": false` para retirarla del menú
+
+El borrado es lógico: deja de aparecer en el catálogo, pero las reservas pasadas la conservan (con su nombre y precio) y queda en el historial.
 
 ---
 
@@ -359,9 +362,11 @@ PATCH /habitaciones/:id
 {
   "capacidadMax": 3,
   "precioActual": 60,
-  "activo": true
+  "aplicarPrecioATodas": "nuevo"
 }
 ```
+
+Si cambia `precioActual` y hay reservas abiertas que usan la habitación, hay que decidir para cada una (ver [Cambios de precio](#7-cambios-de-precio-y-reservas)); si no, responde `409`.
 
 ### 2.5 Eliminar una habitación
 
@@ -380,7 +385,9 @@ DELETE /habitaciones/:id
 #### Errores
 
 - `404`: id inexistente
-- `409`: la habitación está en uso en alguna reserva. Usar `PATCH` con `"activo": false` para que no se ofrezca en nuevas reservas
+- `409`: la habitación está en una reserva abierta. Usar `PATCH` con `"activo": false` para que no se ofrezca en nuevas reservas
+
+El borrado es lógico: las reservas pasadas la conservan y queda en el historial.
 
 ---
 
@@ -393,6 +400,8 @@ Ruta base: `/reservaciones`
 ```http
 GET /reservaciones
 ```
+
+Cada reserva incluye sus `habitaciones`, `comidas` y `costos`, con el mismo formato que en [3.2](#32-obtener-una-reserva-por-id).
 
 #### Respuesta esperada
 
@@ -421,7 +430,49 @@ GET /reservaciones
 GET /reservaciones/:id
 ```
 
-### 3.3 Crear una reserva
+Cada habitación y comida trae el precio que tiene **en esta reserva** (el vigente cuando se añadió, o el que se decidió al cambiar el precio), y la reserva trae el costo calculado:
+
+```json
+{
+  "id": 1,
+  "nombreIglesia": "Iglesia Vida Nueva",
+  "fechaInicio": "2027-02-10",
+  "fechaFin": "2027-02-12",
+  "cantPersonas": 80,
+  "estado": "P",
+  "motivoEstado": null,
+  "habitaciones": [
+    {
+      "id": 1,
+      "habitacionId": 3,
+      "nombre": "Cabaña A",
+      "capacidadMax": 20,
+      "aireAcondicionado": true,
+      "precioNoche": 15.5,
+      "noches": 2,
+      "subtotal": 31
+    }
+  ],
+  "comidas": [
+    {
+      "id": 1,
+      "comidaId": 1,
+      "fecha": "2027-02-10",
+      "tipoMenu": "D",
+      "ordenDia": 1,
+      "numeroItem": 1,
+      "nombre": "Desayuno",
+      "descripcion": null,
+      "precioPersona": 3.25,
+      "personas": 80,
+      "subtotal": 260
+    }
+  ],
+  "costos": { "noches": 2, "habitaciones": 31, "comidas": 260, "total": 291 }
+}
+```
+
+### 3.3 Crear una solicitud de reserva
 
 ```http
 POST /reservaciones
@@ -435,55 +486,33 @@ POST /reservaciones
   "nombreContacto": "Pastor Juan",
   "telefonoContacto": "+503 0000-0000",
   "emailContacto": "juan@iglesia.org",
-  "fechaInicio": "2026-10-10",
-  "fechaFin": "2026-10-15",
+  "fechaInicio": "2027-02-10",
+  "fechaFin": "2027-02-12",
   "cantPersonas": 80,
   "observaciones": "Grupo juvenil",
-  "estado": "P"
+  "habitacionesIds": [3],
+  "comidasAsignadas": [
+    { "fecha": "2027-02-10", "tipoMenu": "D", "ordenDia": 1, "comidaId": 1 }
+  ]
 }
 ```
 
 #### Validaciones
 
-- `nombreIglesia` obligatorio
-- `nombreContacto` obligatorio
-- `telefonoContacto` obligatorio
-- `cantPersonas` obligatorio y mínimo 80
-- `fechaInicio` y `fechaFin` obligatorias
-- `fechaFin` debe ser posterior a `fechaInicio`
-- `estado` opcional; una reserva nueva solo puede crearse en `P` (pendiente)
-- `emailContacto` si viene, debe ser válido
-- `comidasIds` y `habitacionesIds`: enteros mayores o iguales a 1, sin repetidos
-- no se pueden añadir comidas ni habitaciones con `activo: false`
-- **habitaciones sin solapamiento:** una habitación no puede estar en dos reservas cuyas fechas se crucen
-- **capacidad del campamento:** hoy no hay límite de personas por día. Si se configura `campamento.capacidadMaximaTotal` en `src/config/config.yaml`, la suma de personas de las reservas que coinciden en un mismo día no puede superarlo (409)
+- `nombreIglesia`, `nombreContacto` y `telefonoContacto` obligatorios
+- `cantPersonas` obligatorio y mínimo 80 (sin máximo, salvo que se configure `campamento.capacidadMaximaTotal`)
+- `fechaFin` posterior a `fechaInicio`; no se pueden reservar fechas pasadas
+- la reserva siempre se crea en `P` (pendiente); no se envía `estado`
+- `habitacionesIds`: enteros sin repetidos; habitaciones existentes y activas
+- `comidasAsignadas`: fechas entre la entrada y la salida (ambas incluidas), el tipo de la comida debe coincidir con `tipoMenu`, y no se repite un turno (`fecha + tipoMenu + ordenDia`)
+- se aceptan solicitudes aunque se crucen con otras: la exclusividad se comprueba al aprobar
 
-Para el solapamiento (y la capacidad, si está configurada) solo cuentan las reservas en `P`, `A` o `F`; las `R` (rechazadas) y `C` (canceladas) liberan sus fechas.
 Las fechas funcionan como intervalo `[fechaInicio, fechaFin)`: el día de salida de una reserva puede ser el de entrada de otra.
-
-#### Respuesta esperada
-
-```json
-{
-  "id": 1,
-  "nombreIglesia": "Iglesia Vida Nueva",
-  "nombreContacto": "Pastor Juan",
-  "telefonoContacto": "+503 0000-0000",
-  "emailContacto": "juan@iglesia.org",
-  "fechaInicio": "2026-10-10",
-  "fechaFin": "2026-10-15",
-  "cantPersonas": 80,
-  "observaciones": "Grupo juvenil",
-  "estado": "P",
-  "fechaCreacion": "2026-09-30T12:00:00.000Z",
-  "fechaModificacion": "2026-09-30T12:00:00.000Z"
-}
-```
 
 #### Errores
 
-- `400`: faltan campos, estado inicial distinto de `P`, o comida/habitación inactiva o inexistente
-- `409`: habitación ocupada en esas fechas (el mensaje indica la habitación y la reserva con la que choca) o, si hay un límite configurado, capacidad del campamento superada (indica el día y las personas)
+- `400`: datos inválidos, fechas pasadas, o comida/habitación inactiva
+- `404`: comida o habitación inexistente
 
 ### 3.4 Actualizar una reserva
 
@@ -491,36 +520,91 @@ Las fechas funcionan como intervalo `[fechaInicio, fechaFin)`: el día de salida
 PATCH /reservaciones/:id
 ```
 
-#### Payload ejemplo
+Solo para reservas pendientes o aprobadas que no han terminado. Todos los campos son opcionales:
 
-```json
-{
-  "estado": "A",
-  "observaciones": "Reserva confirmada por coordinación"
-}
-```
-
-#### Cambios de estado permitidos
-
-| Desde | Hacia |
-|---|---|
-| `P` pendiente | `A` aprobada, `R` rechazada, `C` cancelada |
-| `A` aprobada | `C` cancelada, `F` finalizada |
-| `R`, `C`, `F` | ninguno (estados finales) |
+- `habitacionesIds` y `comidasAsignadas` reemplazan la lista completa: lo que ya estaba **conserva su precio**, lo nuevo toma el precio vigente y lo que falta se quita
+- `emailContacto` y `observaciones` se borran enviando `null`
+- `estado` no se acepta: usar los endpoints de estado
 
 #### Errores
 
-- `400`: transición de estado no permitida, o se añade una comida/habitación inactiva (las que la reserva ya tenía se conservan aunque se hayan desactivado)
-- `409`: mismas reglas de solapamiento y capacidad que al crear; solo se comprueban si cambian las fechas, las personas o las habitaciones
+- `400`: reserva cerrada (terminada, rechazada o cancelada), se envió `estado`, o comidas fuera de la estancia (al acortar las fechas hay que quitar las comidas que quedan fuera)
+- `409`: es una reserva aprobada y sus nuevas fechas chocan con otra aprobada
 - `404`: id inexistente
 
-### 3.5 Eliminar una reserva
+### 3.5 Conflictos de una reserva
+
+```http
+GET /reservaciones/:id/conflictos
+```
+
+Lista las reservas pendientes, aprobadas o finalizadas cuyas fechas se cruzan con esta. Útil antes de aprobar, para decidir qué solicitudes rechazar.
+
+```json
+[
+  { "id": 4, "nombreIglesia": "Iglesia Betel", "fechaInicio": "2027-02-11", "fechaFin": "2027-02-13", "estado": "P" }
+]
+```
+
+### 3.6 Aprobar, rechazar, cancelar y finalizar
+
+| Endpoint | Desde | Hacia | Cuerpo |
+|---|---|---|---|
+| `POST /reservaciones/:id/aprobar` | `P` | `A` | opcional: `{ "rechazarIds": [4], "motivoRechazo": "..." }` |
+| `POST /reservaciones/:id/rechazar` | `P` | `R` | `{ "motivo": "..." }` |
+| `POST /reservaciones/:id/cancelar` | `P`, `A` (no terminadas) | `C` | `{ "motivo": "..." }` |
+| `POST /reservaciones/:id/finalizar` | `A` (ya iniciada) | `F` | — |
+
+**Solo una reserva aprobada por fecha.** Aprobar responde `409` si otra reserva aprobada o finalizada ocupa alguna de las fechas (el mensaje y `reservasOcupantes` indican cuál). Las solicitudes pendientes que se cruzan y vienen en `rechazarIds` pasan a `R` con el motivo; las demás quedan pendientes y bloqueadas (si la aprobada se cancela, se puede aprobar otra).
+
+Respuesta de aprobar:
+
+```json
+{
+  "reserva": { "id": 1, "estado": "A", "...": "..." },
+  "rechazadas": [4],
+  "pendientesBloqueadas": [
+    { "id": 5, "nombreIglesia": "Iglesia Sion", "fechaInicio": "2027-02-09", "fechaFin": "2027-02-11", "estado": "P" }
+  ]
+}
+```
+
+El motivo de rechazo o cancelación queda en `motivoEstado` y en el historial.
+
+### 3.7 Historial de una reserva
+
+```http
+GET /reservaciones/:id/historial
+```
+
+Todos los cambios de la reserva y de sus habitaciones y comidas, del más reciente al más antiguo, también de reservas eliminadas:
+
+```json
+[
+  {
+    "id": 31,
+    "entidad": "reserva_habitacion",
+    "entidadId": 1,
+    "reservacionId": 1,
+    "accion": "actualizar",
+    "cambios": { "precioNoche": { "antes": 15.5, "despues": 20 } },
+    "actorId": 1,
+    "actorEmail": "admin@campamento.local",
+    "motivo": "Precio nuevo aplicado: habitación \"Cabaña A\" de 15.5 a 20",
+    "fecha": "2027-01-15T14:02:11.000Z"
+  }
+]
+```
+
+`accion` puede ser `crear`, `actualizar`, `eliminar` o `decision_precio` (se mantuvo el precio anterior).
+
+### 3.8 Eliminar una reserva
 
 ```http
 DELETE /reservaciones/:id
 ```
 
-#### Respuesta esperada
+Borrado lógico (solo admin): deja de aparecer, pero se conserva con su historial.
 
 ```json
 {
@@ -537,7 +621,10 @@ El backend responde con códigos HTTP estándar:
 - `200 OK`: éxito en lectura
 - `201 Created`: creación exitosa
 - `400 Bad Request`: payload inválido o reglas de negocio no se cumplen
+- `401 Unauthorized`: falta el token o no es válido
+- `403 Forbidden`: el rol no tiene permiso
 - `404 Not Found`: recurso inexistente
+- `409 Conflict`: choque con el estado actual (fechas ocupadas, faltan decisiones de precio, elemento en uso…)
 - `500 Internal Server Error`: error inesperado del servidor
 
 Ejemplo de error:
@@ -568,3 +655,68 @@ Ejemplo de error:
 - La API tiene validación real con `class-validator` y `class-transformer`.
 - El backend usa SQLite para desarrollo local y PostgreSQL para producción.
 - El equipo frontend debe considerar que los campos opcionales pueden venir como `null` o `undefined` según el flujo del formulario.
+
+---
+
+## 7. Cambios de precio y reservas
+
+Cada reserva guarda el precio de cada habitación y comida. Cuando cambia `precioActual` en el catálogo:
+
+- **reservas cerradas** (ya terminaron, o están rechazadas o canceladas): no cambian nunca
+- **reservas abiertas** (pendientes o aprobadas cuya fecha de salida es hoy o posterior) que usan ese elemento: hay que decidir para cada una si toma el precio **nuevo** o mantiene el **anterior**
+
+Flujo recomendado para el frontend:
+
+1. Consultar las reservas afectadas por el precio nuevo:
+
+   ```http
+   GET /habitaciones/3/reservas-afectadas?precio=20
+   ```
+
+   ```json
+   [
+     { "reservacionId": 1, "nombreIglesia": "Iglesia Vida Nueva", "fechaInicio": "2027-02-10", "fechaFin": "2027-02-12", "estado": "A", "preciosEnReserva": [15.5], "precioNuevo": 20 },
+     { "reservacionId": 3, "nombreIglesia": "Iglesia Betel", "fechaInicio": "2027-03-01", "fechaFin": "2027-03-04", "estado": "P", "preciosEnReserva": [15.5], "precioNuevo": 20 }
+   ]
+   ```
+
+2. Enviar el cambio con una decisión por reserva (`decisionesPrecio`), una para todas (`aplicarPrecioATodas`), o ambas (`aplicarPrecioATodas` cubre las que no están en la lista):
+
+   ```http
+   PATCH /habitaciones/3
+   ```
+
+   ```json
+   {
+     "precioActual": 20,
+     "decisionesPrecio": [{ "reservacionId": 1, "precio": "anterior" }],
+     "aplicarPrecioATodas": "nuevo"
+   }
+   ```
+
+Si falta la decisión de alguna reserva afectada, responde `409` sin guardar nada, con la lista en `reservasSinDecision`. Con `"nuevo"` la reserva toma también los datos actuales del elemento (nombre, capacidad, descripción). Todo queda en el historial de cada reserva.
+
+Lo mismo aplica a `PATCH /comidas/:id` y `GET /comidas/:id/reservas-afectadas?precio=`.
+
+Historial de precios de un elemento:
+
+```http
+GET /habitaciones/3/historial-precios
+```
+
+```json
+[
+  { "fecha": "2026-12-01T10:00:00.000Z", "precioAnterior": null, "precioNuevo": 15.5, "actorEmail": "admin@campamento.local", "motivo": null },
+  { "fecha": "2027-01-15T14:02:11.000Z", "precioAnterior": 15.5, "precioNuevo": 20, "actorEmail": "admin@campamento.local", "motivo": null }
+]
+```
+
+## 8. Historial general (solo admin)
+
+```http
+GET /historial                                  # últimos 100 cambios
+GET /historial?entidad=comida                   # últimos 100 de un tipo
+GET /historial?entidad=habitacion&entidadId=3   # todo lo de un elemento
+```
+
+`entidad`: `comida`, `habitacion`, `reservacion`, `reserva_habitacion`, `reserva_comida` o `usuario`. Las contraseñas aparecen como `[OCULTO]`.

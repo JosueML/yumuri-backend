@@ -1,111 +1,100 @@
-import { ConflictException, NotFoundException } from '@nestjs/common';
-import { Test, TestingModule } from '@nestjs/testing';
-import { getRepositoryToken } from '@nestjs/typeorm';
-import { Reservacione } from '../reservaciones/entities/reservacione.entity';
-import { HabitacionesService } from './habitaciones.service';
-import { Habitacione } from './entities/habitacione.entity';
+import { NotFoundException } from '@nestjs/common';
+import {
+  BaseDePrueba,
+  crearBaseDePrueba,
+  fijarHoy,
+  solicitud,
+} from '../testing/base-de-prueba';
 
-const habitacion101 = {
-  id: 1,
-  nombre: 'Habitación 101',
-  capacidadMax: 2,
-  precioActual: 50,
-  aireAcondicionado: true,
-  activo: true,
-};
-
-describe('HabitacionesService', () => {
-  let service: HabitacionesService;
-  let repository: {
-    find: jest.Mock;
-    findOne: jest.Mock;
-    create: jest.Mock;
-    save: jest.Mock;
-    delete: jest.Mock;
-    merge: jest.Mock;
-  };
-  let reservaciones: { find: jest.Mock };
+describe('HabitacionesService (base de datos en memoria)', () => {
+  let db: BaseDePrueba;
 
   beforeEach(async () => {
-    repository = {
-      find: jest.fn().mockResolvedValue([]),
-      findOne: jest.fn().mockResolvedValue(null),
-      create: jest.fn((payload: object) => payload),
-      save: jest.fn((payload: object) =>
-        Promise.resolve({ id: 1, ...payload }),
-      ),
-      delete: jest.fn().mockResolvedValue({ affected: 1 }),
-      merge: jest.fn((actual: object, payload: object) => ({
-        ...actual,
-        ...payload,
-      })),
-    };
-    reservaciones = { find: jest.fn().mockResolvedValue([]) };
-
-    const module: TestingModule = await Test.createTestingModule({
-      providers: [
-        HabitacionesService,
-        { provide: getRepositoryToken(Habitacione), useValue: repository },
-        { provide: getRepositoryToken(Reservacione), useValue: reservaciones },
-      ],
-    }).compile();
-
-    service = module.get<HabitacionesService>(HabitacionesService);
+    fijarHoy('2027-01-01');
+    db = await crearBaseDePrueba();
   });
 
-  it('debe crear una habitación válida con valores por defecto', async () => {
-    const result = await service.create({
-      nombre: 'Habitación 101',
-      capacidadMax: 2,
-      precioActual: 50.75,
+  afterEach(async () => {
+    await db.cerrar();
+    jest.useRealTimers();
+  });
+
+  const nueva = () =>
+    db.habitaciones.create({
+      nombre: 'Cabaña',
+      capacidadMax: 10,
+      precioActual: 20,
     });
 
-    expect(result).toMatchObject({
-      nombre: 'Habitación 101',
-      capacidadMax: 2,
-      precioActual: 50.75,
+  it('crea con valores por defecto', async () => {
+    await expect(nueva()).resolves.toMatchObject({
       aireAcondicionado: false,
       activo: true,
+      precioActual: 20,
     });
   });
 
-  it('debe actualizar solo los campos enviados', async () => {
-    repository.findOne.mockResolvedValue({ ...habitacion101 });
-
-    const result = await service.update(1, { precioActual: 55.5 });
-
-    expect(result).toMatchObject({
-      nombre: 'Habitación 101',
-      capacidadMax: 2,
-      precioActual: 55.5,
+  it('actualiza solo los campos enviados', async () => {
+    const h = await nueva();
+    await expect(
+      db.habitaciones.update(h.id, { descripcion: 'Junto al lago' }),
+    ).resolves.toMatchObject({
+      nombre: 'Cabaña',
+      capacidadMax: 10,
+      descripcion: 'Junto al lago',
     });
   });
 
-  describe('remove', () => {
-    it('debe responder 404 si no existe', async () => {
-      await expect(service.remove(99)).rejects.toThrow(NotFoundException);
-      expect(repository.delete).not.toHaveBeenCalled();
+  it('cambiar condiciones sin cambiar precio no toca las reservas', async () => {
+    const h = await nueva();
+    const r = await db.reservaciones.create(
+      solicitud('2027-02-10', '2027-02-12', { habitacionesIds: [h.id] }),
+    );
+    await db.habitaciones.update(h.id, {
+      nombre: 'Cabaña Grande',
+      capacidadMax: 15,
     });
-
-    it('debe eliminar una habitación sin reservas', async () => {
-      repository.findOne.mockResolvedValue({ ...habitacion101 });
-
-      await expect(service.remove(1)).resolves.toEqual({ deleted: true });
-      expect(repository.delete).toHaveBeenCalledWith(1);
+    const reserva = await db.reservaciones.findOne(r.id);
+    expect(reserva.habitaciones[0]).toMatchObject({
+      nombre: 'Cabaña',
+      capacidadMax: 10,
     });
+  });
 
-    it('debe responder 409 si está en alguna reserva', async () => {
-      repository.findOne.mockResolvedValue({ ...habitacion101 });
-      reservaciones.find.mockResolvedValue([{ id: 3 }, { id: 5 }]);
-
-      const promesa = service.remove(1);
-
-      await expect(promesa).rejects.toThrow(ConflictException);
-      await expect(promesa).rejects.toThrow(/reservas 3, 5\..*activo: false/);
-      expect(reservaciones.find).toHaveBeenCalledWith(
-        expect.objectContaining({ where: { habitaciones: { id: 1 } } }),
+  describe('remove (borrado lógico)', () => {
+    it('responde 404 si no existe', async () => {
+      await expect(db.habitaciones.remove(99)).rejects.toThrow(
+        NotFoundException,
       );
-      expect(repository.delete).not.toHaveBeenCalled();
+    });
+
+    it('elimina una habitación sin reservas abiertas', async () => {
+      const h = await nueva();
+      await expect(db.habitaciones.remove(h.id)).resolves.toEqual({
+        deleted: true,
+      });
+      await expect(db.habitaciones.findOne(h.id)).rejects.toThrow(
+        NotFoundException,
+      );
+    });
+
+    it('responde 409 si está en una reserva abierta', async () => {
+      const h = await nueva();
+      await db.reservaciones.create(
+        solicitud('2027-02-10', '2027-02-12', { habitacionesIds: [h.id] }),
+      );
+      await expect(db.habitaciones.remove(h.id)).rejects.toThrow('está en uso');
+    });
+
+    it('no cuenta reservas rechazadas o canceladas', async () => {
+      const h = await nueva();
+      const r = await db.reservaciones.create(
+        solicitud('2027-02-10', '2027-02-12', { habitacionesIds: [h.id] }),
+      );
+      await db.reservaciones.rechazar(r.id, 'Sin cupo');
+      await expect(db.habitaciones.remove(h.id)).resolves.toEqual({
+        deleted: true,
+      });
     });
   });
 });

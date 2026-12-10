@@ -1,0 +1,15 @@
+meta {
+  name: Historial de un elemento
+  type: http
+  seq: 1
+}
+
+get {
+  url: {{baseUrl}}/historial?entidad=habitacion&entidadId=1
+  body: none
+  auth: inherit
+}
+
+docs {
+  Solo admin. Sin entidadId devuelve los últimos 100 cambios.
+}

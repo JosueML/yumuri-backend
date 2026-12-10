@@ -1,23 +1,32 @@
 import {
   Column,
   CreateDateColumn,
+  DeleteDateColumn,
   Entity,
-  JoinTable,
-  ManyToMany,
+  Exclusion,
+  OneToMany,
   PrimaryGeneratedColumn,
   UpdateDateColumn,
 } from 'typeorm';
-import { Comida } from '../../comidas/entities/comida.entity';
-import { Habitacione } from '../../habitaciones/entities/habitacione.entity';
+import { ReservaComida } from './reserva-comida.entity';
+import { ReservaHabitacion } from './reserva-habitacion.entity';
 
-export class ComidaAsignada {
-  fecha: string;
-  tipoMenu: 'D' | 'M' | 'C';
-  ordenDia: number;
-  comidaId: number;
+export type EstadoReserva = 'P' | 'A' | 'R' | 'C' | 'F';
+
+export interface CostosReserva {
+  noches: number;
+  habitaciones: number;
+  comidas: number;
+  total: number;
 }
 
 @Entity('reservacion')
+// En PostgreSQL la base de datos garantiza que dos reservas aprobadas o
+// finalizadas nunca ocupen la misma fecha, aunque lleguen a la vez.
+@Exclusion(
+  'EXCL_reservacion_fechas_ocupadas',
+  `USING gist (daterange("fechaInicio", "fechaFin") WITH &&) WHERE ("estado" IN ('A', 'F') AND "fechaEliminacion" IS NULL)`,
+)
 export class Reservacione {
   @PrimaryGeneratedColumn()
   id: number;
@@ -32,7 +41,7 @@ export class Reservacione {
   telefonoContacto: string;
 
   @Column({ type: 'text', nullable: true })
-  emailContacto?: string;
+  emailContacto?: string | null;
 
   @Column({ type: 'date' })
   fechaInicio: string;
@@ -44,32 +53,34 @@ export class Reservacione {
   cantPersonas: number;
 
   @Column({ type: 'text', nullable: true })
-  observaciones?: string;
+  observaciones?: string | null;
 
   @Column({ type: 'text', default: 'P' })
-  estado: 'P' | 'A' | 'R' | 'C' | 'F';
+  estado: EstadoReserva;
 
-  // Sin cascade: guardar una reserva solo actualiza la tabla intermedia,
-  // nunca crea ni modifica comidas.
-  @ManyToMany(() => Comida, (comida) => comida.reservaciones, {
-    eager: true,
+  /** Motivo del último rechazo o cancelación. */
+  @Column({ type: 'text', nullable: true })
+  motivoEstado?: string | null;
+
+  @OneToMany(() => ReservaHabitacion, (linea) => linea.reservacion, {
+    cascade: ['insert', 'update'],
   })
-  @JoinTable({ name: 'reservacion_comida' })
-  comidas: Comida[];
+  habitaciones: ReservaHabitacion[];
 
-  // Sin cascade: guardar una reserva no crea ni modifica habitaciones.
-  @ManyToMany(() => Habitacione, (habitacion) => habitacion.reservaciones, {
-    eager: true,
+  @OneToMany(() => ReservaComida, (linea) => linea.reservacion, {
+    cascade: ['insert', 'update'],
   })
-  @JoinTable({ name: 'reservacion_habitacion' })
-  habitaciones: Habitacione[];
-
-  @Column({ type: 'json', nullable: true })
-  comidasAsignadas: ComidaAsignada[];
+  comidas: ReservaComida[];
 
   @CreateDateColumn()
   fechaCreacion: Date;
 
   @UpdateDateColumn()
   fechaModificacion: Date;
+
+  @DeleteDateColumn()
+  fechaEliminacion?: Date | null;
+
+  /** Calculado al responder (no se guarda). */
+  costos?: CostosReserva;
 }

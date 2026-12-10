@@ -1,0 +1,15 @@
+meta {
+  name: Rechazar reserva
+  type: http
+  seq: 7
+}
+
+post {
+  url: {{baseUrl}}/reservaciones/2/rechazar
+  body: json
+  auth: inherit
+}
+
+body:json {
+  "motivo": "No hay disponibilidad para esas fechas"
+}

@@ -107,7 +107,8 @@ export class AuthService implements OnApplicationBootstrap {
 
     // Migrar hashes antiguos a bcrypt aprovechando que tenemos la contraseña.
     if (isLegacyHash(user.passwordHash)) {
-      await this.userRepository.update(user.id, {
+      await this.userRepository.save({
+        id: user.id,
         passwordHash: await hashPassword(password),
       });
     }
@@ -133,7 +134,8 @@ export class AuthService implements OnApplicationBootstrap {
       );
     }
 
-    await this.userRepository.update(user.id, {
+    await this.userRepository.save({
+      id: user.id,
       passwordHash: await hashPassword(dto.passwordNueva),
     });
   }

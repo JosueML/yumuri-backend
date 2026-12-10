@@ -3,10 +3,17 @@ import {
   Injectable,
   NotFoundException,
 } from '@nestjs/common';
-import { InjectRepository } from '@nestjs/typeorm';
-import { Repository } from 'typeorm';
+import { InjectDataSource } from '@nestjs/typeorm';
+import { DataSource, EntityManager } from 'typeorm';
 import { describirReservas } from '../comidas/comidas.service';
-import { Reservacione } from '../reservaciones/entities/reservacione.entity';
+import {
+  CambioDePrecio,
+  HistorialService,
+} from '../historial/historial.service';
+import {
+  PreciosReservaService,
+  ReservaAfectada,
+} from '../reservaciones/precios-reserva.service';
 import { CreateHabitacioneDto } from './dto/create-habitacione.dto';
 import { UpdateHabitacioneDto } from './dto/update-habitacione.dto';
 import { Habitacione } from './entities/habitacione.entity';
@@ -15,85 +22,106 @@ import { Habitacione } from './entities/habitacione.entity';
 @Injectable()
 export class HabitacionesService {
   constructor(
-    @InjectRepository(Habitacione)
-    private readonly habitacionRepository: Repository<Habitacione>,
-    @InjectRepository(Reservacione)
-    private readonly reservacionRepository: Repository<Reservacione>,
+    @InjectDataSource() private readonly dataSource: DataSource,
+    private readonly preciosReserva: PreciosReservaService,
+    private readonly historialService: HistorialService,
   ) {}
 
-  async create(
-    createHabitacioneDto: CreateHabitacioneDto,
-  ): Promise<Habitacione> {
-    const habitacion = this.habitacionRepository.create({
-      nombre: createHabitacioneDto.nombre,
-      aireAcondicionado: createHabitacioneDto.aireAcondicionado ?? false,
-      capacidadMax: createHabitacioneDto.capacidadMax,
-      descripcion: createHabitacioneDto.descripcion,
-      precioActual: createHabitacioneDto.precioActual,
-      activo: createHabitacioneDto.activo ?? true,
-    });
-
-    return this.habitacionRepository.save(habitacion);
+  create(dto: CreateHabitacioneDto): Promise<Habitacione> {
+    const repositorio = this.dataSource.getRepository(Habitacione);
+    return repositorio.save(
+      repositorio.create({
+        nombre: dto.nombre,
+        aireAcondicionado: dto.aireAcondicionado ?? false,
+        capacidadMax: dto.capacidadMax,
+        descripcion: dto.descripcion,
+        precioActual: dto.precioActual,
+        activo: dto.activo ?? true,
+      }),
+    );
   }
 
-  async findAll(): Promise<Habitacione[]> {
-    return this.habitacionRepository.find({
-      order: { id: 'ASC' },
-    });
+  findAll(): Promise<Habitacione[]> {
+    return this.dataSource
+      .getRepository(Habitacione)
+      .find({ order: { id: 'ASC' } });
   }
 
-  async findOne(id: number): Promise<Habitacione> {
-    const habitacion = await this.habitacionRepository.findOne({
-      where: { id },
-    });
-
+  async findOne(id: number, manager?: EntityManager): Promise<Habitacione> {
+    const habitacion = await (manager ?? this.dataSource.manager).findOne(
+      Habitacione,
+      { where: { id } },
+    );
     if (!habitacion) {
       throw new NotFoundException(`No se encontró la habitación con id ${id}`);
     }
-
     return habitacion;
   }
 
-  async update(
+  /** Reservas actuales o futuras que cambiarían si la habitación pasa a costar `precio`. */
+  async reservasAfectadas(
     id: number,
-    updateHabitacioneDto: UpdateHabitacioneDto,
-  ): Promise<Habitacione> {
-    const actual = await this.findOne(id);
-
-    const payload = this.habitacionRepository.merge(actual, {
-      nombre: updateHabitacioneDto.nombre ?? actual.nombre,
-      capacidadMax: updateHabitacioneDto.capacidadMax ?? actual.capacidadMax,
-      precioActual: updateHabitacioneDto.precioActual ?? actual.precioActual,
-      aireAcondicionado:
-        updateHabitacioneDto.aireAcondicionado ?? actual.aireAcondicionado,
-      activo: updateHabitacioneDto.activo ?? actual.activo,
-      descripcion:
-        updateHabitacioneDto.descripcion !== undefined
-          ? updateHabitacioneDto.descripcion
-          : actual.descripcion,
-    });
-
-    return this.habitacionRepository.save(payload);
+    precio: number,
+  ): Promise<ReservaAfectada[]> {
+    await this.findOne(id);
+    return this.preciosReserva.afectadas(
+      this.dataSource.manager,
+      'habitacion',
+      id,
+      precio,
+    );
   }
 
-  async remove(id: number): Promise<{ deleted: boolean }> {
-    const habitacion = await this.findOne(id);
-    const reservas = await this.reservacionRepository.find({
-      select: { id: true },
-      where: { habitaciones: { id } },
-      loadEagerRelations: false,
-      order: { id: 'ASC' },
-    });
+  async historialPrecios(id: number): Promise<CambioDePrecio[]> {
+    await this.findOne(id);
+    return this.historialService.preciosDe('habitacion', id);
+  }
 
-    if (reservas.length > 0) {
-      throw new ConflictException(
-        `No se puede eliminar la habitación "${habitacion.nombre}": está en uso en ` +
-          `${describirReservas(reservas.map((reserva) => reserva.id))}. ` +
-          'Desactívala (activo: false) para que no se ofrezca en nuevas reservas.',
+  async update(id: number, dto: UpdateHabitacioneDto): Promise<Habitacione> {
+    return this.dataSource.transaction(async (manager) => {
+      const actual = await this.findOne(id, manager);
+      const precioAnterior = actual.precioActual;
+
+      manager.merge(Habitacione, actual, {
+        nombre: dto.nombre ?? actual.nombre,
+        capacidadMax: dto.capacidadMax ?? actual.capacidadMax,
+        precioActual: dto.precioActual ?? actual.precioActual,
+        aireAcondicionado: dto.aireAcondicionado ?? actual.aireAcondicionado,
+        activo: dto.activo ?? actual.activo,
+        descripcion:
+          dto.descripcion !== undefined ? dto.descripcion : actual.descripcion,
+      });
+
+      return this.preciosReserva.guardarConDecisiones(
+        manager,
+        'habitacion',
+        actual,
+        precioAnterior,
+        dto,
       );
-    }
+    });
+  }
 
-    await this.habitacionRepository.delete(id);
+  /**
+   * Borrado lógico: deja de ofrecerse, pero las reservas pasadas y el
+   * historial la conservan. No se permite si está en reservas abiertas.
+   */
+  async remove(id: number): Promise<{ deleted: boolean }> {
+    await this.dataSource.transaction(async (manager) => {
+      const habitacion = await this.findOne(id, manager);
+      const reservas = await this.preciosReserva.reservasAbiertasQueUsan(
+        manager,
+        'habitacion',
+        id,
+      );
+      if (reservas.length > 0) {
+        throw new ConflictException(
+          `No se puede eliminar la habitación "${habitacion.nombre}": está en uso en ${describirReservas(reservas)}. ` +
+            'Quítala de esas reservas o desactívala (activo: false) para que no se ofrezca en nuevas.',
+        );
+      }
+      await manager.softRemove(habitacion);
+    });
     return { deleted: true };
   }
 }
