@@ -69,9 +69,7 @@ Reglas:
 - `CORS_ORIGINS`: orígenes permitidos separados por comas. Sin definir: cualquiera en desarrollo, ninguno en producción
 - `SWAGGER_ENABLED`: `/docs` activo por defecto en desarrollo y desactivado en producción
 - `DB_SYNCHRONIZE`: ajuste automático del esquema; por defecto `true` en desarrollo y `false` en producción
-
-> **Producción:** con `DB_SYNCHRONIZE=false` las tablas no se crean solas. Hasta que existan migraciones,
-> una base de datos nueva necesita un primer arranque con `DB_SYNCHRONIZE=true`.
+- `DB_MIGRATIONS_RUN`: aplicar las migraciones pendientes al arrancar (solo PostgreSQL); por defecto activo cuando `DB_SYNCHRONIZE` está desactivado. No pueden estar activos los dos a la vez
 
 ## Autenticación y permisos
 
@@ -136,6 +134,34 @@ docker compose up -d
 ```
 
 Esto crea la base de datos `campamento` con usuario `postgres` y contraseña `postgres`.
+
+### Migraciones
+
+En producción el esquema se gestiona con migraciones de TypeORM (`src/migrations/`), no con `synchronize`.
+Al arrancar con `NODE_ENV=production` y `DB_TYPE=postgres`, la app aplica sola las migraciones pendientes,
+así que una base de datos nueva queda lista sin pasos manuales. Las migraciones son SQL de PostgreSQL:
+en desarrollo con SQLite se sigue usando `synchronize`.
+
+Los comandos usan la conexión `DB_*` del `.env` (las variables del entorno tienen prioridad):
+
+| Comando | Qué hace |
+|---|---|
+| `pnpm migration:generate src/migrations/NombreDelCambio` | Genera una migración comparando las entidades con la base de datos |
+| `pnpm migration:create src/migrations/NombreDelCambio` | Crea una migración vacía para escribirla a mano |
+| `pnpm migration:run` | Aplica las migraciones pendientes |
+| `pnpm migration:revert` | Deshace la última migración aplicada |
+| `pnpm migration:show` | Lista las migraciones y cuáles están aplicadas |
+| `pnpm migration:run:prod` | Igual que `migration:run`, pero con el código compilado de `dist/` (tras `pnpm run build`) |
+
+Flujo al cambiar una entidad:
+
+1. Modifica la entidad en `src/**/entities`.
+2. Con un Postgres que tenga aplicadas todas las migraciones anteriores, ejecuta
+   `pnpm migration:generate src/migrations/NombreDelCambio`.
+3. Revisa el SQL generado y haz commit junto con el cambio de la entidad.
+
+Si una base de datos de producción se creó antes con `synchronize`, ya tiene las tablas:
+marca la migración inicial como aplicada en vez de ejecutarla (o recrea la base de datos).
 
 ## Estructura principal
 

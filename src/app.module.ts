@@ -5,17 +5,17 @@ import { TypeOrmModule } from '@nestjs/typeorm';
 import { AppController } from './app.controller';
 import { AppService } from './app.service';
 import { AuditoriaModule } from './auditoria/auditoria.module';
-import { Auditoria } from './auditoria/auditoria.entity';
 import { AuthModule } from './auth/auth.module';
-import { User } from './auth/entities/user.entity';
-import { Comida } from './comidas/entities/comida.entity';
 import { ComidasModule } from './comidas/comidas.module';
-import { Habitacione } from './habitaciones/entities/habitacione.entity';
 import { HabitacionesModule } from './habitaciones/habitaciones.module';
-import { Reservacione } from './reservaciones/entities/reservacione.entity';
 import { ReservacionesModule } from './reservaciones/reservaciones.module';
 import configuration from './config/configuration';
-import { resolveDbSynchronize } from './config/runtime-options';
+import {
+  resolveDbMigrationsRun,
+  resolveDbSynchronize,
+} from './config/runtime-options';
+import { ENTITIES } from './database/entities';
+import { buildPostgresOptions } from './database/postgres-options';
 import { UsuariosModule } from './usuarios/usuarios.module';
 
 @Module({
@@ -44,8 +44,9 @@ import { UsuariosModule } from './usuarios/usuarios.module';
         if (warning) {
           new Logger('TypeORM').warn(warning);
         }
+        // Las migraciones son SQL de PostgreSQL; con SQLite se usa synchronize.
         const common = {
-          entities: [Comida, Habitacione, Reservacione, User, Auditoria],
+          entities: ENTITIES,
           synchronize,
           logging: false,
         };
@@ -55,19 +56,21 @@ import { UsuariosModule } from './usuarios/usuarios.module';
           dbType === 'better-sqlite3';
 
         if (!isSqlite) {
-          return {
-            type: 'postgres',
-            host: configService.get<string>('DB_HOST', 'localhost'),
-            port: configService.get<number>('DB_PORT', 5432),
-            username: configService.get<string>('DB_USERNAME', 'postgres'),
-            password: configService.get<string>('DB_PASSWORD', 'postgres'),
-            database: configService.get<string>('DB_NAME', 'campamento'),
-            ...common,
-            ssl:
-              configService.get<string>('DB_SSL') === 'true'
-                ? { rejectUnauthorized: false }
-                : false,
-          };
+          const env = Object.fromEntries(
+            [
+              'DB_HOST',
+              'DB_PORT',
+              'DB_USERNAME',
+              'DB_PASSWORD',
+              'DB_NAME',
+              'DB_SSL',
+              'DB_MIGRATIONS_RUN',
+            ].map((key) => [key, configService.get<string>(key)]),
+          );
+          return buildPostgresOptions(env, {
+            synchronize,
+            migrationsRun: resolveDbMigrationsRun(env, synchronize),
+          });
         }
 
         if (dbType === 'better-sqlite3') {

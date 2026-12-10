@@ -105,3 +105,25 @@ export function resolveDbSynchronize(env: EnvVars): SynchronizeResolution {
 
   return { synchronize };
 }
+
+/**
+ * Si la app aplica las migraciones pendientes al arrancar (solo PostgreSQL).
+ * Por defecto lo hace siempre que `synchronize` esté desactivado, para que una
+ * base de datos nueva en producción tenga sus tablas sin pasos manuales.
+ */
+export function resolveDbMigrationsRun(
+  env: EnvVars,
+  synchronize: boolean,
+): boolean {
+  const migrationsRun = parseBoolean(
+    'DB_MIGRATIONS_RUN',
+    env.DB_MIGRATIONS_RUN,
+    !synchronize,
+  );
+  if (migrationsRun && synchronize) {
+    throw new Error(
+      'DB_MIGRATIONS_RUN y DB_SYNCHRONIZE no pueden estar activos a la vez: elige uno de los dos.',
+    );
+  }
+  return migrationsRun;
+}
