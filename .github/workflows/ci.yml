@@ -1,0 +1,137 @@
+# Pruebas en la nube (GitHub Actions) en cada PR y en cada push a master.
+name: CI
+
+on:
+  pull_request:
+  push:
+    branches: [master]
+  workflow_dispatch:
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+env:
+  NODE_VERSION: '22'
+  # La API decide qué es "hoy" con la zona horaria del servidor.
+  TZ: America/Havana
+
+jobs:
+  pruebas:
+    name: Tipos, lint, tests y build
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: pnpm/action-setup@v4
+        with:
+          version: 12.18.0
+      - uses: actions/setup-node@v4
+        with:
+          node-version: ${{ env.NODE_VERSION }}
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - name: Tipos
+        run: pnpm exec tsc --noEmit
+      - name: Lint
+        run: pnpm exec eslint src test
+      - name: Tests unitarios
+        run: pnpm exec jest
+      - name: Tests e2e
+        run: pnpm exec jest --config test/jest-e2e.json
+      - name: Build
+        run: pnpm run build
+      - name: Auditoría de dependencias de producción
+        run: pnpm audit --prod --audit-level high
+
+  postgres:
+    name: Migraciones y arranque con PostgreSQL
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    services:
+      postgres:
+        image: postgres:16-alpine
+        env:
+          POSTGRES_DB: yumuri
+          POSTGRES_USER: postgres
+          POSTGRES_PASSWORD: postgres
+        ports: ['5432:5432']
+        options: >-
+          --health-cmd "pg_isready -U postgres -d yumuri"
+          --health-interval 5s --health-timeout 5s --health-retries 10
+    env:
+      DB_TYPE: postgres
+      DB_HOST: localhost
+      DB_PORT: '5432'
+      DB_USERNAME: postgres
+      DB_PASSWORD: postgres
+      DB_NAME: yumuri
+    steps:
+      - uses: actions/checkout@v4
+      - uses: pnpm/action-setup@v4
+        with:
+          version: 12.18.0
+      - uses: actions/setup-node@v4
+        with:
+          node-version: ${{ env.NODE_VERSION }}
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - name: Aplicar migraciones
+        run: pnpm run migration:run
+      - name: Las entidades coinciden con las migraciones
+        run: pnpm run migration:generate src/migrations/Pendiente --check
+      - name: Deshacer y volver a aplicar la última migración
+        run: |
+          pnpm run migration:revert
+          pnpm run migration:run
+      - run: pnpm run build
+      - name: Arrancar en modo producción y comprobar /health y el login
+        env:
+          NODE_ENV: production
+          PORT: '3000'
+          JWT_SECRET: secreto-solo-para-ci-0123456789abcdefghij
+          ADMIN_EMAIL: admin@ci.local
+          ADMIN_PASSWORD: Clave-ci-12345
+          CORS_ORIGINS: http://localhost:5173
+        run: |
+          node dist/main.js > app.log 2>&1 &
+          for i in $(seq 30); do curl -fs localhost:3000/health && break; sleep 1; done
+          curl -fs localhost:3000/health | grep -q '"db":"ok"'
+          curl -fs -X POST localhost:3000/auth/login \
+            -H 'Content-Type: application/json' \
+            -d '{"email":"admin@ci.local","password":"Clave-ci-12345"}' | grep -q access_token
+          echo "API arrancada, migrada y respondiendo"
+      - name: Log de la API si algo falló
+        if: failure()
+        run: cat app.log || true
+
+  docker:
+    name: Imagen Docker
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - name: Construir la imagen
+        run: docker build -t yumuri-backend:ci .
+      - name: Levantar el compose de producción y comprobar /health
+        env:
+          DB_USERNAME: postgres
+          DB_PASSWORD: postgres-ci
+          DB_NAME: yumuri
+          JWT_SECRET: secreto-solo-para-ci-0123456789abcdefghij
+          ADMIN_EMAIL: admin@ci.local
+          ADMIN_PASSWORD: Clave-ci-12345
+          CORS_ORIGINS: http://localhost:5173
+        run: |
+          docker compose -f docker-compose.prod.yml up -d --build
+          for i in $(seq 60); do curl -fs localhost:3000/health && break; sleep 2; done
+          curl -fs localhost:3000/health | grep -q '"db":"ok"'
+      - name: Logs si algo falló
+        if: failure()
+        run: docker compose -f docker-compose.prod.yml logs || true
+      - name: Apagar
+        if: always()
+        run: docker compose -f docker-compose.prod.yml down -v || true
