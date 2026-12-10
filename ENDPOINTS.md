@@ -456,9 +456,9 @@ POST /reservaciones
 - `comidasIds` y `habitacionesIds`: enteros mayores o iguales a 1, sin repetidos
 - no se pueden añadir comidas ni habitaciones con `activo: false`
 - **habitaciones sin solapamiento:** una habitación no puede estar en dos reservas cuyas fechas se crucen
-- **capacidad del campamento:** la suma de personas de las reservas que coinciden en un mismo día no puede superar `campamento.capacidadMaximaTotal` (`src/config/config.yaml`, hoy 200)
+- **capacidad del campamento:** hoy no hay límite de personas por día. Si se configura `campamento.capacidadMaximaTotal` en `src/config/config.yaml`, la suma de personas de las reservas que coinciden en un mismo día no puede superarlo (409)
 
-Para el solapamiento y la capacidad solo cuentan las reservas en `P`, `A` o `F`; las `R` (rechazadas) y `C` (canceladas) liberan sus fechas.
+Para el solapamiento (y la capacidad, si está configurada) solo cuentan las reservas en `P`, `A` o `F`; las `R` (rechazadas) y `C` (canceladas) liberan sus fechas.
 Las fechas funcionan como intervalo `[fechaInicio, fechaFin)`: el día de salida de una reserva puede ser el de entrada de otra.
 
 #### Respuesta esperada
@@ -483,7 +483,7 @@ Las fechas funcionan como intervalo `[fechaInicio, fechaFin)`: el día de salida
 #### Errores
 
 - `400`: faltan campos, estado inicial distinto de `P`, o comida/habitación inactiva o inexistente
-- `409`: habitación ocupada en esas fechas (el mensaje indica la habitación y la reserva con la que choca) o capacidad del campamento superada (indica el día y las personas)
+- `409`: habitación ocupada en esas fechas (el mensaje indica la habitación y la reserva con la que choca) o, si hay un límite configurado, capacidad del campamento superada (indica el día y las personas)
 
 ### 3.4 Actualizar una reserva
 
