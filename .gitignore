@@ -54,3 +54,7 @@ pids
 
 # Diagnostic reports (https://nodejs.org/api/report.html)
 report.[0-9]*.[0-9]*.[0-9]*.[0-9]*.json
+
+# Base de datos SQLite de desarrollo (se crea sola al arrancar; no versionar)
+data/*.sqlite
+data/*.sqlite-journal
