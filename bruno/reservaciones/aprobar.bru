@@ -1,0 +1,21 @@
+meta {
+  name: Aprobar reserva
+  type: http
+  seq: 6
+}
+
+post {
+  url: {{baseUrl}}/reservaciones/1/aprobar
+  body: json
+  auth: inherit
+}
+
+body:json {
+  "rechazarIds": [],
+  "motivoRechazo": "Las fechas se asignaron a otra iglesia"
+}
+
+docs {
+  Solo una reserva aprobada por fecha: 409 si otra aprobada o finalizada ocupa las fechas.
+  Las pendientes que se cruzan y vienen en rechazarIds se rechazan; las demás quedan bloqueadas.
+}

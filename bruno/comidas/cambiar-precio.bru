@@ -1,0 +1,24 @@
+meta {
+  name: Cambiar precio con decisiones
+  type: http
+  seq: 5
+}
+
+patch {
+  url: {{baseUrl}}/comidas/1
+  body: json
+  auth: inherit
+}
+
+body:json {
+  "precioActual": 6.5,
+  "decisionesPrecio": [
+    { "reservacionId": 1, "precio": "anterior" }
+  ],
+  "aplicarPrecioATodas": "nuevo"
+}
+
+docs {
+  Si cambia precioActual y hay reservas abiertas afectadas, hay que decidir para cada una
+  (nuevo o anterior). Sin decisión para alguna → 409 con reservasSinDecision.
+}

@@ -1,0 +1,15 @@
+meta {
+  name: Conflictos de una reserva
+  type: http
+  seq: 5
+}
+
+get {
+  url: {{baseUrl}}/reservaciones/1/conflictos
+  body: none
+  auth: inherit
+}
+
+docs {
+  Reservas pendientes, aprobadas o finalizadas que se cruzan en fechas con esta.
+}

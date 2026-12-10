@@ -1,7 +1,7 @@
 campamento:
   nombre: Campamento Yumuri
-  # Sin límite de personas por día. Para limitar la ocupación diaria del
-  # campamento, añade: capacidadMaximaTotal: <número de personas>
+  # Sin límite de personas. Como solo hay una reserva por fecha, para limitar
+  # la ocupación añade: capacidadMaximaTotal: <máximo de personas por reserva>
   direccion: Calle Principal 123
   telefono: +503 0000-0000
   email: reservas@campamento.local

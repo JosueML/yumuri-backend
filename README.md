@@ -79,10 +79,11 @@ El token se obtiene en `POST /auth/login` y caduca a las 8 horas. En Swagger usa
 | Acción | admin | staff | viewer |
 |---|:-:|:-:|:-:|
 | Consultar comidas, habitaciones y reservaciones | ✅ | ✅ | ✅ |
-| Crear y editar reservaciones | ✅ | ✅ | ❌ |
+| Crear y editar reservaciones; aprobar, rechazar, cancelar y finalizar | ✅ | ✅ | ❌ |
+| Ver el historial de una reserva y las reservas afectadas por un precio | ✅ | ✅ | ❌ |
 | Eliminar reservaciones | ✅ | ❌ | ❌ |
 | Crear, editar y eliminar comidas y habitaciones | ✅ | ❌ | ❌ |
-| Ver la auditoría | ✅ | ❌ | ❌ |
+| Ver la auditoría y el historial general (`/historial`) | ✅ | ❌ | ❌ |
 | Gestionar usuarios (`/usuarios`) | ✅ | ❌ | ❌ |
 | Ver su perfil y cambiar su contraseña (`/auth/me`) | ✅ | ✅ | ✅ |
 
@@ -185,23 +186,31 @@ src/
 ## Validaciones de negocio
 
 ### Comidas
-- `tipoMenu` debe ser `D`, `M` o `C`; `numeroItem` lo asigna el sistema
+- `tipoMenu` debe ser `D`, `M` o `C`; `numeroItem` lo asigna el sistema y nunca se reutiliza
 - `nombre` obligatorio; `precioActual` no negativo, máximo 2 decimales (se guarda como `decimal(10,2)`)
 - la base de datos impide duplicar `tipoMenu + numeroItem`
-- no se puede eliminar una comida usada en reservas ni cambiarle el tipo si está asignada a días: se desactiva con `activo: false`
+- no se puede eliminar ni cambiar de tipo una comida que está en reservas abiertas: se desactiva con `activo: false`
 
 ### Habitaciones
 - `nombre` obligatorio; `capacidadMax` entero mayor que 0; `precioActual` no negativo, máximo 2 decimales
-- no se puede eliminar una habitación usada en reservas: se desactiva con `activo: false`
+- no se puede eliminar una habitación que está en reservas abiertas: se desactiva con `activo: false`
 
 ### Reservaciones
 - `nombreIglesia`, `nombreContacto` y `telefonoContacto` obligatorios; `cantPersonas` mínimo 80
-- `fechaFin` posterior a `fechaInicio`; fechas como intervalo `[inicio, fin)`
-- una habitación no puede estar en dos reservas que se crucen en fechas (409)
-- sin límite de personas por día. Opcionalmente se puede fijar uno con `campamento.capacidadMaximaTotal` en `config.yaml` (409 si se supera)
-- solo ocupan fechas las reservas en `P`, `A` y `F`; `R` y `C` las liberan
+- `fechaFin` posterior a `fechaInicio`; no se reservan fechas pasadas; fechas como intervalo `[inicio, fin)`
+- **una sola reserva por fecha:** varias iglesias pueden solicitar (`P`) fechas que se cruzan, pero solo una reserva aprobada o finalizada (`A`/`F`) puede ocupar cada fecha. En PostgreSQL lo garantiza además una restricción de exclusión de la base de datos, aunque dos aprobaciones lleguen a la vez
+- al aprobar se indican qué solicitudes pendientes que se cruzan se rechazan; las demás quedan pendientes y bloqueadas hasta que la aprobada se cancele
+- el estado cambia solo con `aprobar`, `rechazar`, `cancelar` y `finalizar` (no con `PATCH`): `P→A|R|C`, `A→C|F`; `R`, `C` y `F` son finales
+- sin límite de personas. Opcionalmente se puede fijar un máximo por reserva con `campamento.capacidadMaximaTotal` en `config.yaml`
 - no se pueden añadir comidas ni habitaciones inactivas
-- estados: se crea en `P`; `P→A|R|C`, `A→C|F`; `R`, `C` y `F` son finales
+
+### Precios y trazabilidad
+- cada habitación y comida de una reserva guarda el precio y las condiciones que tenía al añadirse (nombre, capacidad, menú…)
+- costo: habitación = precio por noche × noches; comida = precio por persona × personas, cada vez que se sirve en el plan
+- **reservas cerradas** (ya terminaron, o están rechazadas o canceladas): sus precios y datos no cambian nunca
+- **reservas abiertas** (pendientes o aprobadas que no han terminado): al cambiar el precio de una habitación o comida que usan, el `PATCH` exige decidir para cada una si toma el precio nuevo o mantiene el anterior (`decisionesPrecio` y/o `aplicarPrecioATodas`); si falta alguna decisión responde 409 con la lista y no guarda nada
+- cada alta, cambio y baja de reservas, habitaciones, comidas y usuarios queda en `historial_cambio` con los valores antes y después, quién lo hizo, cuándo y por qué
+- los borrados son lógicos: lo eliminado deja de mostrarse, pero se conserva con su historial
 
 ## Endpoints
 
@@ -224,6 +233,8 @@ Resumen rápido:
 ### Comidas
 - `GET /comidas`
 - `GET /comidas/:id`
+- `GET /comidas/:id/reservas-afectadas?precio=`
+- `GET /comidas/:id/historial-precios`
 - `POST /comidas`
 - `PATCH /comidas/:id`
 - `DELETE /comidas/:id`
@@ -231,6 +242,8 @@ Resumen rápido:
 ### Habitaciones
 - `GET /habitaciones`
 - `GET /habitaciones/:id`
+- `GET /habitaciones/:id/reservas-afectadas?precio=`
+- `GET /habitaciones/:id/historial-precios`
 - `POST /habitaciones`
 - `PATCH /habitaciones/:id`
 - `DELETE /habitaciones/:id`
@@ -238,9 +251,18 @@ Resumen rápido:
 ### Reservaciones
 - `GET /reservaciones`
 - `GET /reservaciones/:id`
+- `GET /reservaciones/:id/conflictos`
+- `GET /reservaciones/:id/historial`
 - `POST /reservaciones`
 - `PATCH /reservaciones/:id`
+- `POST /reservaciones/:id/aprobar`
+- `POST /reservaciones/:id/rechazar`
+- `POST /reservaciones/:id/cancelar`
+- `POST /reservaciones/:id/finalizar`
 - `DELETE /reservaciones/:id`
+
+### Historial (solo admin)
+- `GET /historial?entidad=&entidadId=`
 
 ## Pruebas
 

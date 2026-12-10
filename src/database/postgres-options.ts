@@ -1,7 +1,7 @@
 import { join } from 'node:path';
 import type { PostgresConnectionOptions } from 'typeorm/driver/postgres/PostgresConnectionOptions';
 import type { EnvVars } from '../config/runtime-options';
-import { ENTITIES } from './entities';
+import { ENTITIES, SUBSCRIBERS } from './entities';
 
 /**
  * Carpeta de migraciones. Con ts-node (CLI en desarrollo) se cargan los .ts;
@@ -28,6 +28,7 @@ export function buildPostgresOptions(
     database: env.DB_NAME || 'campamento',
     ssl: env.DB_SSL === 'true' ? { rejectUnauthorized: false } : false,
     entities: ENTITIES,
+    subscribers: SUBSCRIBERS,
     migrations: [MIGRATIONS_GLOB],
     migrationsTableName: 'migraciones',
     logging: false,

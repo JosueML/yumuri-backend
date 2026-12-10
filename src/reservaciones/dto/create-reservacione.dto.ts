@@ -70,7 +70,7 @@ export class CreateReservacioneDto {
   })
   @IsOptional()
   @IsEmail()
-  emailContacto?: string;
+  emailContacto?: string | null;
 
   @ApiProperty({
     example: '2026-10-10',
@@ -93,19 +93,6 @@ export class CreateReservacioneDto {
   cantPersonas: number;
 
   @ApiProperty({
-    example: [1, 2],
-    required: false,
-    description: 'IDs de comidas asociadas a la reserva',
-  })
-  @IsOptional()
-  @IsArray()
-  @ArrayUnique()
-  @Type(() => Number)
-  @IsInt({ each: true })
-  @Min(1, { each: true })
-  comidasIds?: number[];
-
-  @ApiProperty({
     example: [
       {
         fecha: '2026-10-10',
@@ -122,7 +109,7 @@ export class CreateReservacioneDto {
     ],
     required: false,
     description:
-      'Asignación de comidas por día y orden dentro del día. Permite varios D/M/C por día y saltos.',
+      'Plan de comidas: qué comida se sirve cada día y en qué turno. Cada comida se cobra por persona. Las fechas deben estar entre la entrada y la salida (ambas incluidas).',
   })
   @IsOptional()
   @IsArray()
@@ -133,7 +120,8 @@ export class CreateReservacioneDto {
   @ApiProperty({
     example: [1, 3],
     required: false,
-    description: 'IDs de habitaciones asociadas a la reserva',
+    description:
+      'IDs de las habitaciones de la reserva. Cada una se cobra por noche al precio vigente cuando se añade.',
   })
   @IsOptional()
   @IsArray()
@@ -150,15 +138,5 @@ export class CreateReservacioneDto {
   })
   @IsOptional()
   @IsString()
-  observaciones?: string;
-
-  @ApiProperty({
-    example: 'P',
-    required: false,
-    description:
-      'Estado de la reserva. Al crear solo se admite P (pendiente). Transiciones: P→A, P→R, P→C, A→C, A→F; R, C y F son finales.',
-  })
-  @IsOptional()
-  @IsIn(['P', 'A', 'R', 'C', 'F'])
-  estado?: 'P' | 'A' | 'R' | 'C' | 'F';
+  observaciones?: string | null;
 }

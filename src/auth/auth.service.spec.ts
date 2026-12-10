@@ -108,10 +108,10 @@ describe('AuthService', () => {
       service.validateUser(admin.email, 'password123'),
     ).resolves.toMatchObject({ email: admin.email });
 
-    const [[id, cambios]] = userRepository.update.mock.calls as [
-      [number, { passwordHash: string }],
+    const [[cambios]] = userRepository.save.mock.calls as [
+      [{ id: number; passwordHash: string }],
     ];
-    expect(id).toBe(1);
+    expect(cambios.id).toBe(1);
     expect(cambios.passwordHash.startsWith('$2')).toBe(true);
   });
 
@@ -124,8 +124,8 @@ describe('AuthService', () => {
         passwordNueva: 'nueva-clave-1',
       });
 
-      const [[, cambios]] = userRepository.update.mock.calls as [
-        [number, { passwordHash: string }],
+      const [[cambios]] = userRepository.save.mock.calls as [
+        [{ id: number; passwordHash: string }],
       ];
       expect(await bcrypt.compare('nueva-clave-1', cambios.passwordHash)).toBe(
         true,
@@ -141,7 +141,7 @@ describe('AuthService', () => {
           passwordNueva: 'nueva-clave-1',
         }),
       ).rejects.toThrow('La contraseña actual no es correcta');
-      expect(userRepository.update).not.toHaveBeenCalled();
+      expect(userRepository.save).not.toHaveBeenCalled();
     });
 
     it('rechaza si la nueva es igual a la actual', async () => {

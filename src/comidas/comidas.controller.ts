@@ -6,18 +6,21 @@ import {
   Param,
   ParseIntPipe,
   Patch,
+  ParseFloatPipe,
   Post,
+  Query,
 } from '@nestjs/common';
 import {
   ApiBearerAuth,
   ApiBody,
   ApiOperation,
   ApiParam,
+  ApiQuery,
   ApiResponse,
   ApiTags,
 } from '@nestjs/swagger';
 import { Roles } from '../auth/decorators/roles.decorator';
-import { SOLO_ADMIN, TODOS_LOS_ROLES } from '../auth/roles';
+import { GESTION, SOLO_ADMIN, TODOS_LOS_ROLES } from '../auth/roles';
 import { ComidasService } from './comidas.service';
 import { CreateComidaDto } from './dto/create-comida.dto';
 import { UpdateComidaDto } from './dto/update-comida.dto';
@@ -72,5 +75,31 @@ export class ComidasController {
   @ApiParam({ name: 'id', type: Number })
   remove(@Param('id', ParseIntPipe) id: number) {
     return this.comidasService.remove(id);
+  }
+
+  @Roles(...GESTION)
+  @Get(':id/reservas-afectadas')
+  @ApiOperation({
+    summary: `Reservas actuales o futuras afectadas si la comida pasa a costar ?precio`,
+    description:
+      'Úsalo antes de cambiar precioActual: para cada reserva listada hay que enviar en el PATCH si toma el precio nuevo o mantiene el anterior.',
+  })
+  @ApiParam({ name: 'id', type: Number })
+  @ApiQuery({ name: 'precio', type: Number })
+  reservasAfectadas(
+    @Param('id', ParseIntPipe) id: number,
+    @Query('precio', ParseFloatPipe) precio: number,
+  ) {
+    return this.comidasService.reservasAfectadas(id, precio);
+  }
+
+  @Roles(...TODOS_LOS_ROLES)
+  @Get(':id/historial-precios')
+  @ApiOperation({
+    summary: `Cambios de precio de la comida, con fecha, autor y motivo`,
+  })
+  @ApiParam({ name: 'id', type: Number })
+  historialPrecios(@Param('id', ParseIntPipe) id: number) {
+    return this.comidasService.historialPrecios(id);
   }
 }

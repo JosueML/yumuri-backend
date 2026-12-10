@@ -14,7 +14,8 @@ import {
   resolveDbMigrationsRun,
   resolveDbSynchronize,
 } from './config/runtime-options';
-import { ENTITIES } from './database/entities';
+import { ENTITIES, SUBSCRIBERS } from './database/entities';
+import { HistorialModule } from './historial/historial.module';
 import { buildPostgresOptions } from './database/postgres-options';
 import { UsuariosModule } from './usuarios/usuarios.module';
 
@@ -47,6 +48,7 @@ import { UsuariosModule } from './usuarios/usuarios.module';
         // Las migraciones son SQL de PostgreSQL; con SQLite se usa synchronize.
         const common = {
           entities: ENTITIES,
+          subscribers: SUBSCRIBERS,
           synchronize,
           logging: false,
         };
@@ -90,6 +92,7 @@ import { UsuariosModule } from './usuarios/usuarios.module';
       },
     }),
     AuthModule,
+    HistorialModule,
     AuditoriaModule,
     ComidasModule,
     HabitacionesModule,

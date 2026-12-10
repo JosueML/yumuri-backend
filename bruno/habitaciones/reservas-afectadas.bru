@@ -1,0 +1,15 @@
+meta {
+  name: Reservas afectadas por un precio
+  type: http
+  seq: 4
+}
+
+get {
+  url: {{baseUrl}}/habitaciones/1/reservas-afectadas?precio=60
+  body: none
+  auth: inherit
+}
+
+docs {
+  Reservas actuales o futuras que usan la habitación con otro precio. Para cada una hay que decidir en el PATCH.
+}

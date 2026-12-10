@@ -1,0 +1,15 @@
+meta {
+  name: Reservas afectadas por un precio
+  type: http
+  seq: 4
+}
+
+get {
+  url: {{baseUrl}}/comidas/1/reservas-afectadas?precio=6.5
+  body: none
+  auth: inherit
+}
+
+docs {
+  Reservas actuales o futuras que usan la comida con otro precio. Para cada una hay que decidir en el PATCH.
+}
