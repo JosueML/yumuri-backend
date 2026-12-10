@@ -16,7 +16,7 @@ http://localhost:3000/docs
 
 ## 0. Autenticación y usuarios
 
-Todas las rutas, salvo `GET /` y `POST /auth/login`, requieren el header:
+Todas las rutas, salvo `GET /`, `GET /health` y `POST /auth/login`, requieren el header:
 
 ```http
 Authorization: Bearer <access_token>
@@ -649,6 +649,16 @@ Ejemplo de error:
 - La documentación oficial del contrato se encuentra en Swagger: `/docs`.
 
 ---
+
+## Salud: `GET /health`
+
+Pública y sin límite de peticiones. Comprueba la base de datos con `SELECT 1`.
+
+```json
+{ "status": "ok", "db": "ok" }
+```
+
+`200` si todo responde; `503` con `{ "status": "error", "db": "error" }` si la base de datos no contesta.
 
 ## 6. Notas importantes
 

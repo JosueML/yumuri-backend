@@ -1,0 +1,12 @@
+node_modules
+dist
+.env*
+data/
+.git
+.claude
+coverage
+.vscode
+bruno
+test
+*.md
+docker-compose*.yml

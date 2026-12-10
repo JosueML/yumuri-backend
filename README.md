@@ -73,7 +73,7 @@ Reglas:
 
 ## Autenticación y permisos
 
-Todas las rutas, salvo `/` y `POST /auth/login`, requieren el header `Authorization: Bearer <token>`.
+Todas las rutas, salvo `/`, `GET /health` y `POST /auth/login`, requieren el header `Authorization: Bearer <token>`.
 El token se obtiene en `POST /auth/login` y caduca a las 8 horas. En Swagger usa el botón **Authorize**.
 
 | Acción | admin | staff | viewer |
@@ -108,6 +108,12 @@ pnpm run build
 pnpm run start:prod
 ```
 
+### Ruta de salud
+
+`GET /health` es pública y no cuenta para el límite de peticiones. Ejecuta `SELECT 1` contra la base de datos:
+responde `200 {"status":"ok","db":"ok"}` si contesta y `503 {"status":"error","db":"error"}` si no.
+La usan el `HEALTHCHECK` de Docker y los balanceadores.
+
 ### Swagger
 
 La documentación Swagger queda disponible en:
@@ -115,6 +121,41 @@ La documentación Swagger queda disponible en:
 ```text
 http://localhost:3000/docs
 ```
+
+## Despliegue con Docker
+
+El `Dockerfile` es multi-etapa (`node:22-alpine`, pnpm vía corepack): compila con `pnpm run build` y la imagen final
+solo lleva las dependencias de producción, `dist/` y `config.yaml`. Corre como usuario `node` (no root), con
+`NODE_ENV=production`, expone el puerto 3000 y trae un `HEALTHCHECK` contra `/health`.
+
+```bash
+docker build -t yumuri-backend .
+```
+
+`docker-compose.prod.yml` es un ejemplo con la API y PostgreSQL 16 (volumen persistente, base de datos sin puerto
+publicado al exterior; la API espera a que Postgres esté sano). Las migraciones se aplican solas al arrancar.
+Crea un `.env` junto al compose (parte de `.env.example`) y levanta todo:
+
+```bash
+docker compose -f docker-compose.prod.yml up -d --build
+```
+
+Variables que necesita el compose (si falta una obligatoria, `docker compose` se detiene con un mensaje):
+
+| Variable | Obligatoria | Descripción |
+|---|:-:|---|
+| `DB_USERNAME`, `DB_PASSWORD`, `DB_NAME` | ✅ | Credenciales de PostgreSQL (se usan para crear la base y para conectar la API) |
+| `JWT_SECRET` | ✅ | Cadena larga y aleatoria para firmar los tokens |
+| `ADMIN_EMAIL`, `ADMIN_PASSWORD` | ✅ | Crean el primer administrador |
+| `CORS_ORIGINS` | ✅ | Orígenes del frontend, separados por comas |
+| `TZ` | | Zona horaria del servidor (por defecto `America/Havana`) |
+| `API_PORT` | | Puerto del host donde se publica la API (por defecto 3000) |
+| `ADMIN_NOMBRE`, `TRUST_PROXY`, `SWAGGER_ENABLED` | | Ver «Configuración de entorno» |
+
+> **`TZ` debe ser la zona horaria del campamento.** La API decide qué es «hoy» con la hora del servidor; con otra zona,
+> las reservas «de hoy» cambiarían de día a una hora equivocada.
+
+Con la imagen sola (sin compose) pasa las mismas variables con `-e` y apunta `DB_HOST` a tu PostgreSQL.
 
 ## Base de datos
 
