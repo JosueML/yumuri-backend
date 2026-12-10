@@ -2,3 +2,20 @@ allowBuilds:
   '@scarf/scarf': false
   better-sqlite3: false
   unrs-resolver: false
+# Overrides de seguridad (ver PR de dependencias): fuerzan versiones parcheadas
+# de dependencias transitivas de producción.
+minimumReleaseAgeExclude:
+  - qs@6.17.2
+overrides:
+  # express 5.2.1 (platform-express) arrastra versiones vulnerables dentro de sus rangos semver.
+  proxy-addr: ^2.0.8
+  body-parser: ^2.4.0
+  qs: ^6.17.2
+  # typeorm (CLI/carga de entidades por glob) fija glob ^10, sin parche en 10.x:
+  # se sube solo para typeorm a la 14.x parcheada (API glob.sync estable).
+  typeorm>glob: ^14.0.9
+  # foreground-child -> cross-spawn 7.x, parche dentro de la misma major.
+  cross-spawn@7: ^7.1.2
+  # minimatch/brace-expansion de glob 10 (por si quedan otras rutas dentro de prod).
+  minimatch@>=10: ^11.0.12
+  brace-expansion@2: ^2.1.8
