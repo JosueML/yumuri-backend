@@ -119,11 +119,13 @@ http://localhost:3000/docs
 
 ### SQLite (desarrollo)
 
-Se usa por defecto en local para velocidad y simplicidad. El archivo se crea en:
+Se usa por defecto en local para velocidad y simplicidad. El archivo se crea solo al arrancar la aplicación en desarrollo, en la ruta indicada por `DB_FILE` (por defecto):
 
 ```text
 ./data/dev.sqlite
 ```
+
+Este archivo no forma parte del repositorio (está en `.gitignore`), así que no hace falta versionarlo ni descargarlo: basta con arrancar la app.
 
 ### PostgreSQL (producción)
 
