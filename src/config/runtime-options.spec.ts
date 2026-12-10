@@ -3,6 +3,7 @@ import {
   parseBoolean,
   parseOriginList,
   resolveCorsOptions,
+  resolveDbMigrationsRun,
   resolveDbSynchronize,
   resolveSwaggerEnabled,
 } from './runtime-options';
@@ -131,5 +132,27 @@ describe('runtime-options', () => {
       expect(result.synchronize).toBe(true);
       expect(result.warning).toMatch(/DB_SYNCHRONIZE/);
     });
+  });
+});
+
+describe('resolveDbMigrationsRun', () => {
+  it('aplica migraciones por defecto cuando synchronize está desactivado', () => {
+    expect(resolveDbMigrationsRun({}, false)).toBe(true);
+  });
+
+  it('no aplica migraciones por defecto cuando synchronize está activo', () => {
+    expect(resolveDbMigrationsRun({}, true)).toBe(false);
+  });
+
+  it('permite desactivarlas explícitamente', () => {
+    expect(resolveDbMigrationsRun({ DB_MIGRATIONS_RUN: 'false' }, false)).toBe(
+      false,
+    );
+  });
+
+  it('rechaza activar migraciones y synchronize a la vez', () => {
+    expect(() =>
+      resolveDbMigrationsRun({ DB_MIGRATIONS_RUN: 'true' }, true),
+    ).toThrow('no pueden estar activos a la vez');
   });
 });
