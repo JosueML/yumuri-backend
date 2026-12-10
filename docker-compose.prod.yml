@@ -1,0 +1,53 @@
+# Ejemplo de despliegue: API + PostgreSQL 16.
+# Todas las credenciales salen de variables de entorno (o de un archivo .env
+# junto a este compose). No hay contraseñas fijas.
+#
+#   docker compose -f docker-compose.prod.yml up -d --build
+services:
+  db:
+    image: postgres:16-alpine
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: ${DB_USERNAME:?Define DB_USERNAME}
+      POSTGRES_PASSWORD: ${DB_PASSWORD:?Define DB_PASSWORD}
+      POSTGRES_DB: ${DB_NAME:?Define DB_NAME}
+      TZ: ${TZ:-America/Havana}
+    volumes:
+      - yumuri_pgdata:/var/lib/postgresql/data
+    # Sin "ports": solo la API, dentro de la red de compose, llega a la base de datos.
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U $${POSTGRES_USER} -d $${POSTGRES_DB}"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+      start_period: 10s
+
+  api:
+    build: .
+    image: yumuri-backend:latest
+    restart: unless-stopped
+    depends_on:
+      db:
+        condition: service_healthy
+    environment:
+      NODE_ENV: production
+      TZ: ${TZ:-America/Havana}
+      PORT: 3000
+      DB_TYPE: postgres
+      DB_HOST: db
+      DB_PORT: 5432
+      DB_USERNAME: ${DB_USERNAME:?Define DB_USERNAME}
+      DB_PASSWORD: ${DB_PASSWORD:?Define DB_PASSWORD}
+      DB_NAME: ${DB_NAME:?Define DB_NAME}
+      JWT_SECRET: ${JWT_SECRET:?Define JWT_SECRET (cadena larga y aleatoria)}
+      ADMIN_EMAIL: ${ADMIN_EMAIL:?Define ADMIN_EMAIL}
+      ADMIN_PASSWORD: ${ADMIN_PASSWORD:?Define ADMIN_PASSWORD}
+      ADMIN_NOMBRE: ${ADMIN_NOMBRE:-Administrador}
+      CORS_ORIGINS: ${CORS_ORIGINS:?Define CORS_ORIGINS (origenes del frontend, separados por comas)}
+      TRUST_PROXY: ${TRUST_PROXY:-}
+      SWAGGER_ENABLED: ${SWAGGER_ENABLED:-false}
+    ports:
+      - "${API_PORT:-3000}:3000"
+
+volumes:
+  yumuri_pgdata:
