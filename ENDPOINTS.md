@@ -16,7 +16,7 @@ http://localhost:3000/docs
 
 ## 0. Autenticación y usuarios
 
-Todas las rutas, salvo `GET /`, `GET /health` y `POST /auth/login`, requieren el header:
+Todas las rutas, salvo `GET /`, `GET /health`, `POST /auth/login` y los [endpoints públicos](#9-endpoints-públicos) bajo `/publico`, requieren el header:
 
 ```http
 Authorization: Bearer <access_token>
@@ -505,7 +505,7 @@ POST /reservaciones
 - la reserva siempre se crea en `P` (pendiente); no se envía `estado`
 - `habitacionesIds`: enteros sin repetidos; habitaciones existentes y activas
 - `comidasAsignadas`: fechas entre la entrada y la salida (ambas incluidas), el tipo de la comida debe coincidir con `tipoMenu`, y no se repite un turno (`fecha + tipoMenu + ordenDia`)
-- se aceptan solicitudes aunque se crucen con otras: la exclusividad se comprueba al aprobar
+- con `RESERVAS_COINCIDENCIAS=permitir` (por defecto) se aceptan solicitudes aunque se crucen con otras: la exclusividad se comprueba al aprobar. Con `bloquear_aprobadas` se rechazan si se cruzan con una reserva `A`/`F`; con `bloquear_todas`, con cualquier `P`/`A`/`F`
 
 Las fechas funcionan como intervalo `[fechaInicio, fechaFin)`: el día de salida de una reserva puede ser el de entrada de otra.
 
@@ -513,6 +513,19 @@ Las fechas funcionan como intervalo `[fechaInicio, fechaFin)`: el día de salida
 
 - `400`: datos inválidos, fechas pasadas, o comida/habitación inactiva
 - `404`: comida o habitación inexistente
+- `409`: las fechas coinciden con otras reservas y `RESERVAS_COINCIDENCIAS` lo impide. Para el personal incluye qué reservas coinciden:
+
+```json
+{
+  "statusCode": 409,
+  "error": "Conflict",
+  "message": "Las fechas coinciden con una reserva ya aprobada (modo bloquear_aprobadas): reserva 4 (Iglesia Central, 2027-02-09 a 2027-02-11, estado A)",
+  "regla": "bloquear_aprobadas",
+  "reservasCoincidentes": [
+    { "id": 4, "nombreIglesia": "Iglesia Central", "fechaInicio": "2027-02-09", "fechaFin": "2027-02-11", "estado": "A" }
+  ]
+}
+```
 
 ### 3.4 Actualizar una reserva
 
@@ -529,7 +542,7 @@ Solo para reservas pendientes o aprobadas que no han terminado. Todos los campos
 #### Errores
 
 - `400`: reserva cerrada (terminada, rechazada o cancelada), se envió `estado`, o comidas fuera de la estancia (al acortar las fechas hay que quitar las comidas que quedan fuera)
-- `409`: es una reserva aprobada y sus nuevas fechas chocan con otra aprobada
+- `409`: es una reserva aprobada y sus nuevas fechas chocan con otra aprobada, o las nuevas fechas coinciden con otras reservas y `RESERVAS_COINCIDENCIAS` lo impide (misma respuesta que en 3.3). Si no cambian las fechas no se comprueba
 - `404`: id inexistente
 
 ### 3.5 Conflictos de una reserva
@@ -622,9 +635,10 @@ El backend responde con códigos HTTP estándar:
 - `201 Created`: creación exitosa
 - `400 Bad Request`: payload inválido o reglas de negocio no se cumplen
 - `401 Unauthorized`: falta el token o no es válido
-- `403 Forbidden`: el rol no tiene permiso
+- `403 Forbidden`: el rol no tiene permiso, o la función pública está desactivada por configuración
 - `404 Not Found`: recurso inexistente
-- `409 Conflict`: choque con el estado actual (fechas ocupadas, faltan decisiones de precio, elemento en uso…)
+- `409 Conflict`: choque con el estado actual (fechas ocupadas, fechas que coinciden según `RESERVAS_COINCIDENCIAS`, faltan decisiones de precio, elemento en uso…)
+- `429 Too Many Requests`: se superó el límite de peticiones por IP (cabecera `Retry-After` con los segundos de espera)
 - `500 Internal Server Error`: error inesperado del servidor
 
 Ejemplo de error:
@@ -730,3 +744,225 @@ GET /historial?entidad=habitacion&entidadId=3   # todo lo de un elemento
 ```
 
 `entidad`: `comida`, `habitacion`, `reservacion`, `reserva_habitacion`, `reserva_comida` o `usuario`. Las contraseñas aparecen como `[OCULTO]`.
+
+---
+
+## 9. Endpoints públicos
+
+Para el formulario de reservas de la web, **sin sesión** (no se envía `Authorization`). Nunca devuelven nombres de iglesias, contactos ni ids de otras reservas: la disponibilidad se expresa solo con días.
+
+Qué está activo lo decide la configuración del servidor (ver README, «Configuración general del campamento»): el frontend debe leer primero `GET /publico/configuracion` y adaptar el formulario.
+
+Límites por IP (responden `429` con `Retry-After`): por defecto 5 solicitudes por hora en `POST /publico/solicitudes` y 60 consultas por minuto en cada `GET /publico/...` (variables `PUBLICO_*`).
+
+### 9.1 Configuración pública
+
+```http
+GET /publico/configuracion
+```
+
+```json
+{
+  "campamento": {
+    "nombre": "Campamento Yumuri",
+    "direccion": "Calle Principal 123",
+    "telefono": "+503 0000-0000",
+    "email": "reservas@campamento.local"
+  },
+  "personasMinimas": 80,
+  "capacidadMaximaTotal": null,
+  "solicitudPublicaHabilitada": true,
+  "disponibilidadPublica": true,
+  "preciosPublicos": true,
+  "coincidencias": {
+    "modo": "permitir",
+    "descripcion": "Se aceptan solicitudes aunque coincidan con otras; el campamento decide cuál aprueba. Solo los días ocupados por una reserva aprobada no están disponibles."
+  },
+  "captcha": { "activo": false, "proveedor": null },
+  "maxDiasConsulta": 366
+}
+```
+
+- `coincidencias.modo`: `permitir`, `bloquear_aprobadas` o `bloquear_todas` (`RESERVAS_COINCIDENCIAS`). `descripcion` se puede mostrar tal cual.
+- `captcha.activo`: si es `true`, el formulario debe mostrar el widget de `captcha.proveedor` y enviar `captchaToken`. Hoy siempre es `false`.
+- `capacidadMaximaTotal`: máximo de personas por reserva, o `null` si no hay límite.
+
+### 9.2 Disponibilidad de un rango
+
+```http
+GET /publico/disponibilidad?fechaInicio=2027-03-08&fechaFin=2027-03-14
+```
+
+Fechas `YYYY-MM-DD` como intervalo `[fechaInicio, fechaFin)`: el día de salida no ocupa noche. Rango máximo: 366 días.
+
+```json
+{
+  "fechaInicio": "2027-03-08",
+  "fechaFin": "2027-03-14",
+  "disponible": false,
+  "diasOcupados": ["2027-03-10", "2027-03-11", "2027-03-12"],
+  "regla": "permitir",
+  "descripcionRegla": "Se aceptan solicitudes aunque coincidan con otras; el campamento decide cuál aprueba. Solo los días ocupados por una reserva aprobada no están disponibles."
+}
+```
+
+- `diasOcupados`: días cubiertos por una reserva aprobada o finalizada.
+- `disponible`: `true` si no hay días ocupados. Con `regla: "bloquear_todas"` las solicitudes pendientes también lo impiden, y la respuesta añade `diasConSolicitudes` (días con una solicitud pendiente que no están ya ocupados):
+
+```json
+{
+  "fechaInicio": "2027-03-09",
+  "fechaFin": "2027-03-15",
+  "disponible": false,
+  "diasOcupados": ["2027-03-12", "2027-03-13"],
+  "diasConSolicitudes": ["2027-03-10", "2027-03-11"],
+  "regla": "bloquear_todas",
+  "descripcionRegla": "No se aceptan solicitudes en días ocupados por una reserva aprobada ni en días con otra solicitud pendiente."
+}
+```
+
+Errores:
+
+- `400`: fechas con formato inválido, `fechaFin` no posterior a `fechaInicio` o rango de más de 366 días
+- `403`: `DISPONIBILIDAD_PUBLICA=false`
+
+```json
+{
+  "message": "La consulta pública de disponibilidad está desactivada. Contacta con el campamento para conocer las fechas libres.",
+  "error": "Forbidden",
+  "statusCode": 403
+}
+```
+
+### 9.3 Calendario mensual
+
+```http
+GET /publico/calendario?mes=2027-03
+```
+
+```json
+{
+  "mes": "2027-03",
+  "diasOcupados": ["2027-03-05", "2027-03-06"],
+  "regla": "permitir",
+  "descripcionRegla": "Se aceptan solicitudes aunque coincidan con otras; …"
+}
+```
+
+Con `bloquear_todas` añade `diasConSolicitudes`, diferenciados de los ocupados:
+
+```json
+{
+  "mes": "2027-03",
+  "diasOcupados": ["2027-03-05", "2027-03-06"],
+  "diasConSolicitudes": ["2027-03-07", "2027-03-08"],
+  "regla": "bloquear_todas",
+  "descripcionRegla": "No se aceptan solicitudes en días ocupados por una reserva aprobada ni en días con otra solicitud pendiente."
+}
+```
+
+Errores: `400` si `mes` no es `YYYY-MM`; `403` con `DISPONIBILIDAD_PUBLICA=false`.
+
+### 9.4 Catálogo
+
+```http
+GET /publico/catalogo
+```
+
+Habitaciones y comidas **activas**, solo con lo necesario para elegir:
+
+```json
+{
+  "preciosPublicos": true,
+  "habitaciones": [
+    { "id": 3, "nombre": "Cabaña A", "descripcion": "Junto al lago", "capacidadMax": 20, "aireAcondicionado": false, "precioNoche": 15.5 }
+  ],
+  "comidas": [
+    { "id": 1, "tipoMenu": "D", "numeroItem": 1, "nombre": "Desayuno", "descripcion": null, "precioPersona": 3.25 }
+  ]
+}
+```
+
+Con `PRECIOS_PUBLICOS=false` no aparecen `precioNoche` ni `precioPersona` y `preciosPublicos` es `false`.
+
+### 9.5 Enviar una solicitud
+
+```http
+POST /publico/solicitudes
+```
+
+Mismo payload y validaciones que `POST /reservaciones` (ver 3.3), incluidos `habitacionesIds` y `comidasAsignadas`, más dos campos opcionales:
+
+```json
+{
+  "nombreIglesia": "Iglesia Vida Nueva",
+  "nombreContacto": "Pastor Juan",
+  "telefonoContacto": "+503 0000-0000",
+  "emailContacto": "juan@iglesia.org",
+  "fechaInicio": "2027-03-10",
+  "fechaFin": "2027-03-12",
+  "cantPersonas": 80,
+  "observaciones": "Grupo juvenil",
+  "habitacionesIds": [3],
+  "comidasAsignadas": [
+    { "fecha": "2027-03-10", "tipoMenu": "D", "ordenDia": 1, "comidaId": 1 }
+  ],
+  "sitioWeb": "",
+  "captchaToken": null
+}
+```
+
+- `sitioWeb`: **campo trampa**. Debe existir en el formulario pero oculto para las personas (CSS, `tabindex="-1"`, `autocomplete="off"`) y llegar vacío. Si llega relleno, la API responde `201` como si todo fuera bien pero no guarda nada.
+- `captchaToken`: solo si `GET /publico/configuracion` indica `captcha.activo: true`.
+
+Respuesta `201`:
+
+```json
+{
+  "codigo": "SOL-000042",
+  "fechaInicio": "2027-03-10",
+  "fechaFin": "2027-03-12",
+  "cantPersonas": 80,
+  "estado": "pendiente",
+  "mensaje": "Solicitud recibida. El campamento la revisará y se pondrá en contacto contigo.",
+  "costosEstimados": { "noches": 2, "habitaciones": 31, "comidas": 260, "total": 291 },
+  "disponibilidad": { "fechasLibres": true, "aviso": "Las fechas están libres." }
+}
+```
+
+- `codigo`: referencia para hablar con el campamento (`SOL-` + id de la reserva con 6 cifras).
+- `costosEstimados`: solo con `PRECIOS_PUBLICOS=true`. Es una estimación con los precios de hoy.
+- `disponibilidad`: solo con `DISPONIBILIDAD_PUBLICA=true`. Si hay otras solicitudes o reservas en esas fechas:
+
+```json
+{ "fechasLibres": false, "aviso": "Hay otras solicitudes o reservas para esas fechas; la aprobación depende del campamento." }
+```
+
+La solicitud queda como una reserva `P` normal para el personal. En su historial aparece con el motivo `"Solicitud pública"`, sin usuario y con la IP de origen (`ip`).
+
+Errores:
+
+- `400`: datos inválidos (mismos mensajes que 3.3), campos desconocidos (p. ej. `estado`) o CAPTCHA no válido
+- `403`: `SOLICITUD_PUBLICA_HABILITADA=false`
+
+```json
+{
+  "message": "Las solicitudes de reserva en línea no están habilitadas. Contacta directamente con el campamento.",
+  "error": "Forbidden",
+  "statusCode": 403
+}
+```
+
+- `404`: habitación o comida inexistente
+- `409`: las fechas coinciden con otras reservas y `RESERVAS_COINCIDENCIAS` lo impide. Al público no se le dice con qué reserva:
+
+```json
+{
+  "statusCode": 409,
+  "error": "Conflict",
+  "message": "Las fechas coinciden con una reserva ya aprobada. Elige otras fechas.",
+  "regla": "bloquear_aprobadas"
+}
+```
+
+- `429`: demasiadas solicitudes desde la misma IP

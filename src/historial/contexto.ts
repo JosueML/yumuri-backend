@@ -5,6 +5,8 @@ export interface ContextoCambio {
   actorId?: number;
   actorEmail?: string;
   motivo?: string;
+  /** IP de origen, para peticiones sin usuario (p. ej. solicitudes públicas). */
+  ip?: string;
 }
 
 const almacen = new AsyncLocalStorage<ContextoCambio>();

@@ -50,6 +50,10 @@ export class HistorialCambio {
   @Column({ type: 'text', nullable: true })
   motivo?: string;
 
+  /** IP de origen cuando el cambio llega sin usuario (solicitudes públicas). */
+  @Column({ type: 'text', nullable: true })
+  ip?: string | null;
+
   @CreateDateColumn()
   fecha: Date;
 }

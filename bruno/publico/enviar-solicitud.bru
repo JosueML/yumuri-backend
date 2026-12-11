@@ -1,0 +1,39 @@
+meta {
+  name: Enviar solicitud pública
+  type: http
+  seq: 5
+}
+
+post {
+  url: {{baseUrl}}/publico/solicitudes
+  body: json
+  auth: none
+}
+
+body:json {
+  {
+    "nombreIglesia": "Iglesia Vida Nueva",
+    "nombreContacto": "Pastor Juan",
+    "telefonoContacto": "+503 0000-0000",
+    "emailContacto": "juan@iglesia.org",
+    "fechaInicio": "2027-10-10",
+    "fechaFin": "2027-10-15",
+    "cantPersonas": 80,
+    "habitacionesIds": [{{habitacionId}}],
+    "comidasAsignadas": [
+      {
+        "fecha": "2027-10-10",
+        "tipoMenu": "D",
+        "ordenDia": 1,
+        "comidaId": {{comidaId}}
+      }
+    ],
+    "sitioWeb": ""
+  }
+}
+
+docs {
+  Sin sesión. Crea una reserva pendiente (P). Límite por IP: 5 por hora por defecto (429 al superarlo).
+  "sitioWeb" es el campo trampa: debe ir vacío. 403 si SOLICITUD_PUBLICA_HABILITADA=false;
+  409 si las fechas coinciden con otras y RESERVAS_COINCIDENCIAS lo impide.
+}

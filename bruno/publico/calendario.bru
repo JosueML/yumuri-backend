@@ -1,0 +1,19 @@
+meta {
+  name: Calendario mensual
+  type: http
+  seq: 3
+}
+
+get {
+  url: {{baseUrl}}/publico/calendario?mes=2027-10
+  body: none
+  auth: none
+}
+
+params:query {
+  mes: 2027-10
+}
+
+docs {
+  Sin sesión. Días ocupados del mes; con RESERVAS_COINCIDENCIAS=bloquear_todas también diasConSolicitudes.
+}

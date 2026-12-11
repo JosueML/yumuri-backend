@@ -1,0 +1,21 @@
+meta {
+  name: Disponibilidad de un rango
+  type: http
+  seq: 2
+}
+
+get {
+  url: {{baseUrl}}/publico/disponibilidad?fechaInicio=2027-10-10&fechaFin=2027-10-15
+  body: none
+  auth: none
+}
+
+params:query {
+  fechaInicio: 2027-10-10
+  fechaFin: 2027-10-15
+}
+
+docs {
+  Sin sesión. Intervalo [fechaInicio, fechaFin), máximo 366 días. Responde { disponible, diasOcupados, regla, ... }.
+  403 si DISPONIBILIDAD_PUBLICA=false.
+}

@@ -153,7 +153,7 @@ export class HistorialSubscriber implements EntitySubscriberInterface {
       metadata.tableName === 'reservacion'
         ? entidadId
         : Number(entidad?.reservacionId) || null;
-    const { actorId, actorEmail, motivo } = contextoActual();
+    const { actorId, actorEmail, motivo, ip } = contextoActual();
     const repositorio = manager.getRepository(HistorialCambio);
     await repositorio.save(
       repositorio.create({
@@ -165,6 +165,7 @@ export class HistorialSubscriber implements EntitySubscriberInterface {
         actorId,
         actorEmail,
         motivo,
+        ip: ip ?? null,
       }),
     );
   }

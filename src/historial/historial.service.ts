@@ -72,7 +72,7 @@ export class HistorialService {
     entidadId: number,
     cambios: CambiosHistorial,
   ): Promise<void> {
-    const { actorId, actorEmail, motivo } = contextoActual();
+    const { actorId, actorEmail, motivo, ip } = contextoActual();
     const repositorio = manager.getRepository(HistorialCambio);
     await repositorio.save(
       repositorio.create({
@@ -84,6 +84,7 @@ export class HistorialService {
         actorId,
         actorEmail,
         motivo,
+        ip: ip ?? null,
       }),
     );
   }
