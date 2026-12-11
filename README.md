@@ -63,6 +63,8 @@ Reglas:
 - `NODE_ENV=production`: usa PostgreSQL
 - `DB_FILE`: ruta local del archivo SQLite
 - `DB_HOST`, `DB_PORT`, `DB_USERNAME`, `DB_PASSWORD`, `DB_NAME`: configuración de PostgreSQL
+- `DATABASE_URL`: alternativa a las anteriores con una sola URL (`postgresql://usuario:clave@host:5432/base`); si está definida tiene prioridad sobre ellas. Ver «Despliegue con una URL de conexión»
+- `DB_SSL`: `true` para conectar a PostgreSQL por SSL (también con `DATABASE_URL`)
 - `JWT_SECRET`: obligatorio; la app no arranca sin él
 - `ADMIN_EMAIL`, `ADMIN_PASSWORD` (mín. 8 caracteres), `ADMIN_NOMBRE`: crean el primer admin al arrancar si no hay usuarios
 - `TRUST_PROXY`: solo detrás de un proxy inverso (normalmente `1`), para que el límite de peticiones use la IP real
@@ -193,7 +195,39 @@ Variables que necesita el compose (si falta una obligatoria, `docker compose` se
 > **`TZ` debe ser la zona horaria del campamento.** La API decide qué es «hoy» con la hora del servidor; con otra zona,
 > las reservas «de hoy» cambiarían de día a una hora equivocada.
 
-Con la imagen sola (sin compose) pasa las mismas variables con `-e` y apunta `DB_HOST` a tu PostgreSQL.
+Con la imagen sola (sin compose) pasa las mismas variables con `-e` y apunta `DB_HOST` a tu PostgreSQL
+(o usa `DATABASE_URL`, ver la sección siguiente).
+
+## Despliegue con una URL de conexión (Dokploy y similares)
+
+Si la plataforma ya te da la base PostgreSQL, basta con **una sola variable**, `DATABASE_URL`, en lugar de
+`DB_HOST`, `DB_PORT`, `DB_USERNAME`, `DB_PASSWORD` y `DB_NAME`:
+
+```env
+NODE_ENV=production
+DATABASE_URL=postgresql://usuario:clave@host:5432/base
+JWT_SECRET=un-secreto-largo-y-aleatorio
+ADMIN_EMAIL=admin@campamento.local
+ADMIN_PASSWORD=una-clave-segura
+CORS_ORIGINS=https://app.campamento.com
+```
+
+- Con `NODE_ENV=production` y sin `DB_TYPE` se usa PostgreSQL; también vale `DB_TYPE=postgres` explícito.
+- `DATABASE_URL` tiene prioridad: si está definida, las `DB_HOST`/`DB_PORT`/`DB_USERNAME`/`DB_PASSWORD`/`DB_NAME`
+  se ignoran (no se mezclan con la URL). Sin `DATABASE_URL` todo funciona como antes.
+- Debe empezar por `postgres://` o `postgresql://`. Si no es válida, la app no arranca y explica el motivo
+  en el log, sin mostrar la URL (contiene la contraseña).
+- Si la contraseña tiene caracteres especiales (`@`, `:`, `/`, `#`…), deben ir codificados en la URL
+  (`@` → `%40`, por ejemplo). Las URL que genera Dokploy ya vienen bien formadas.
+- Para SSL añade `DB_SSL=true` (cifra la conexión sin verificar el certificado, igual que con las `DB_*`).
+  La URL interna de Dokploy no necesita SSL. Evita poner `?sslmode=...` en la URL: el driver `pg` lo aplicaría
+  por su cuenta y puede contradecir `DB_SSL`.
+- Los comandos de migración (`pnpm migration:*`) también leen `DATABASE_URL`.
+
+**En Dokploy:** abre la base PostgreSQL del proyecto, copia la **«Internal Connection URL»** y pégala como valor de
+`DATABASE_URL` en las variables de entorno (*Environment*) de la aplicación. La URL interna usa la red de Docker
+de Dokploy, así que la base no necesita puerto expuesto. Las migraciones se aplican solas al arrancar;
+comprueba que todo va bien con `GET /health` (`"db":"ok"`).
 
 ## Base de datos
 
@@ -224,7 +258,7 @@ Al arrancar con `NODE_ENV=production` y `DB_TYPE=postgres`, la app aplica sola l
 así que una base de datos nueva queda lista sin pasos manuales. Las migraciones son SQL de PostgreSQL:
 en desarrollo con SQLite se sigue usando `synchronize`.
 
-Los comandos usan la conexión `DB_*` del `.env` (las variables del entorno tienen prioridad):
+Los comandos usan la conexión `DATABASE_URL` o, si no está, las `DB_*` del `.env` (las variables del entorno tienen prioridad):
 
 | Comando | Qué hace |
 |---|---|

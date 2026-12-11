@@ -63,6 +63,7 @@ import { UsuariosModule } from './usuarios/usuarios.module';
         if (!isSqlite) {
           const env = Object.fromEntries(
             [
+              'DATABASE_URL',
               'DB_HOST',
               'DB_PORT',
               'DB_USERNAME',
