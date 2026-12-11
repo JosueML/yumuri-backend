@@ -8,5 +8,6 @@ import { UsuariosService } from './usuarios.service';
   imports: [TypeOrmModule.forFeature([User])],
   controllers: [UsuariosController],
   providers: [UsuariosService],
+  exports: [UsuariosService],
 })
 export class UsuariosModule {}
