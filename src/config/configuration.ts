@@ -32,6 +32,8 @@ export default () => {
       type:
         process.env.DB_TYPE ??
         (process.env.NODE_ENV === 'production' ? 'postgres' : 'sqlite'),
+      // Si está definida, tiene prioridad sobre host, puerto, usuario, contraseña y base.
+      url: process.env.DATABASE_URL || undefined,
       host: process.env.DB_HOST ?? 'localhost',
       port: Number(process.env.DB_PORT ?? 5432),
       username: process.env.DB_USERNAME ?? 'postgres',

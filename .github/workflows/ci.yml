@@ -104,9 +104,62 @@ jobs:
             -H 'Content-Type: application/json' \
             -d '{"email":"admin@ci.local","password":"Clave-ci-12345"}' | grep -q access_token
           echo "API arrancada, migrada y respondiendo"
+      - name: Crear una base vacía para probar DATABASE_URL
+        env:
+          PGPASSWORD: postgres
+        run: psql -h localhost -U postgres -d yumuri -c 'CREATE DATABASE yumuri_url'
+      - name: Arrancar en modo producción solo con DATABASE_URL y comprobar /health
+        env:
+          # Se vacían las DB_* del job para que la conexión salga solo de la URL
+          # (vacías equivalen a no definidas).
+          DB_TYPE: ''
+          DB_HOST: ''
+          DB_PORT: ''
+          DB_USERNAME: ''
+          DB_PASSWORD: ''
+          DB_NAME: ''
+          DATABASE_URL: postgresql://postgres:postgres@localhost:5432/yumuri_url
+          NODE_ENV: production
+          PORT: '3001'
+          JWT_SECRET: secreto-solo-para-ci-0123456789abcdefghij
+          ADMIN_EMAIL: admin@ci.local
+          ADMIN_PASSWORD: Clave-ci-12345
+          CORS_ORIGINS: http://localhost:5173
+        run: |
+          env | grep '^DB_' | grep -v '=$' && { echo "Quedan DB_* definidas"; exit 1; } || true
+          node dist/main.js > app-url.log 2>&1 &
+          for i in $(seq 30); do curl -fs localhost:3001/health && break; sleep 1; done
+          curl -fs localhost:3001/health | grep -q '"db":"ok"'
+          curl -fs -X POST localhost:3001/auth/login \
+            -H 'Content-Type: application/json' \
+            -d '{"email":"admin@ci.local","password":"Clave-ci-12345"}' | grep -q access_token
+          echo "API arrancada y migrada usando solo DATABASE_URL"
+      - name: Una DATABASE_URL inválida impide arrancar sin mostrar la contraseña
+        env:
+          DB_TYPE: ''
+          DB_HOST: ''
+          DB_PORT: ''
+          DB_USERNAME: ''
+          DB_PASSWORD: ''
+          DB_NAME: ''
+          DATABASE_URL: mysql://postgres:Clave-que-no-debe-salir@localhost:5432/yumuri_url
+          NODE_ENV: production
+          PORT: '3002'
+          JWT_SECRET: secreto-solo-para-ci-0123456789abcdefghij
+          ADMIN_EMAIL: admin@ci.local
+          ADMIN_PASSWORD: Clave-ci-12345
+        run: |
+          if timeout 30 node dist/main.js > app-invalida.log 2>&1; then
+            echo "La API arrancó con una DATABASE_URL inválida"; exit 1
+          fi
+          grep -q 'DATABASE_URL no es válida' app-invalida.log
+          if grep -q 'Clave-que-no-debe-salir' app-invalida.log; then
+            echo "El log muestra la contraseña"; exit 1
+          fi
+          echo "Rechazada con un error claro y sin mostrar la contraseña"
       - name: Log de la API si algo falló
         if: failure()
-        run: cat app.log || true
+        run: cat app.log app-url.log app-invalida.log 2>/dev/null || true
 
   docker:
     name: Imagen Docker

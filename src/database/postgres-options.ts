@@ -14,18 +14,62 @@ export const MIGRATIONS_GLOB = join(
   __filename.endsWith('.ts') ? '*.ts' : '*.js',
 );
 
-/** Conexión a Postgres compartida por la app y la CLI de TypeORM. */
+const DATABASE_URL_PROTOCOLS = ['postgres:', 'postgresql:'];
+
+/**
+ * Valida `DATABASE_URL` y la devuelve sin espacios alrededor. Si no es válida
+ * lanza un error que nunca incluye el valor recibido (contiene la contraseña).
+ */
+export function parseDatabaseUrl(raw: string): string {
+  const url = raw.trim();
+  const invalid = (motivo: string) =>
+    new Error(
+      `DATABASE_URL no es válida: ${motivo}. Formato esperado: ` +
+        'postgresql://usuario:contraseña@host:5432/base ' +
+        '(el valor no se muestra porque puede contener la contraseña).',
+    );
+
+  let parsed: URL;
+  try {
+    parsed = new URL(url);
+  } catch {
+    throw invalid('no es una URL');
+  }
+  if (!DATABASE_URL_PROTOCOLS.includes(parsed.protocol.toLowerCase())) {
+    throw invalid('debe empezar por postgres:// o postgresql://');
+  }
+  if (!parsed.hostname) {
+    throw invalid('falta el host');
+  }
+  return url;
+}
+
+/**
+ * Conexión a Postgres compartida por la app y la CLI de TypeORM.
+ *
+ * Si `DATABASE_URL` está definida se usa la opción `url` de TypeORM y se
+ * ignoran `DB_HOST`, `DB_PORT`, `DB_USERNAME`, `DB_PASSWORD` y `DB_NAME`
+ * (sin mezclar sus valores por defecto con la URL). `DB_SSL` se respeta en
+ * ambos casos.
+ */
 export function buildPostgresOptions(
   env: EnvVars,
   overrides: Partial<PostgresConnectionOptions> = {},
 ): PostgresConnectionOptions {
+  const databaseUrl = env.DATABASE_URL?.trim();
+  const connection: Partial<PostgresConnectionOptions> = databaseUrl
+    ? { url: parseDatabaseUrl(databaseUrl) }
+    : {
+        host: env.DB_HOST || 'localhost',
+        port: Number(env.DB_PORT || 5432),
+        username: env.DB_USERNAME || 'postgres',
+        password: env.DB_PASSWORD || 'postgres',
+        database: env.DB_NAME || 'campamento',
+      };
+
   return {
     type: 'postgres',
-    host: env.DB_HOST || 'localhost',
-    port: Number(env.DB_PORT || 5432),
-    username: env.DB_USERNAME || 'postgres',
-    password: env.DB_PASSWORD || 'postgres',
-    database: env.DB_NAME || 'campamento',
+    ...connection,
     ssl: env.DB_SSL === 'true' ? { rejectUnauthorized: false } : false,
     entities: ENTITIES,
     subscribers: SUBSCRIBERS,
