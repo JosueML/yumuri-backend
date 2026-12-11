@@ -71,9 +71,38 @@ Reglas:
 - `DB_SYNCHRONIZE`: ajuste automático del esquema; por defecto `true` en desarrollo y `false` en producción
 - `DB_MIGRATIONS_RUN`: aplicar las migraciones pendientes al arrancar (solo PostgreSQL); por defecto activo cuando `DB_SYNCHRONIZE` está desactivado. No pueden estar activos los dos a la vez
 
+### Configuración general del campamento
+
+Se lee y valida al arrancar en `ConfiguracionCampamentoService` (`src/config/`). Las variables de entorno tienen prioridad sobre `src/config/config.yaml`, que queda como valor por defecto. Si un valor no es válido, la app **no arranca** y el error explica qué valores se aceptan.
+
+| Variable | Por defecto | Qué hace |
+|---|---|---|
+| `CAMPAMENTO_NOMBRE` | `campamento.nombre` de `config.yaml` | Nombre del campamento (se muestra en `GET /publico/configuracion`) |
+| `CAMPAMENTO_DIRECCION` | `campamento.direccion` | Dirección de contacto |
+| `CAMPAMENTO_TELEFONO` | `campamento.telefono` | Teléfono de contacto |
+| `CAMPAMENTO_EMAIL` | `campamento.email` | Correo de contacto |
+| `RESERVAS_COINCIDENCIAS` | `permitir` | Qué hacer si una solicitud o un cambio de fechas coincide con otras reservas (ver abajo) |
+| `SOLICITUD_PUBLICA_HABILITADA` | `true` | Permite enviar solicitudes sin sesión (`POST /publico/solicitudes`); si es `false`, responde 403 |
+| `DISPONIBILIDAD_PUBLICA` | `true` | Permite consultar disponibilidad y calendario sin sesión; si es `false`, responden 403 |
+| `PRECIOS_PUBLICOS` | `true` | Muestra precios en el catálogo público y costos estimados en la respuesta de la solicitud |
+| `CAPTCHA_PROVEEDOR` | vacío (sin CAPTCHA) | Proveedor de CAPTCHA para la solicitud pública. Aún no hay ninguno implementado: ver `src/publico/captcha/README.md` |
+| `CAPTCHA_SECRETO` | — | Reservada para el secreto del proveedor de CAPTCHA cuando se integre uno |
+| `PUBLICO_SOLICITUDES_LIMITE` | `5` | Solicitudes públicas por IP dentro de la ventana |
+| `PUBLICO_SOLICITUDES_VENTANA_MINUTOS` | `60` | Ventana del límite anterior, en minutos |
+| `PUBLICO_CONSULTAS_LIMITE` | `60` | Consultas públicas (`GET /publico/...`) por IP y por endpoint dentro de la ventana |
+| `PUBLICO_CONSULTAS_VENTANA_MINUTOS` | `1` | Ventana del límite anterior, en minutos |
+
+Modos de `RESERVAS_COINCIDENCIAS` (se aplican igual a reservas del personal, solicitudes públicas y cambios de fechas):
+
+- `permitir`: se aceptan solicitudes aunque coincidan con otras (comportamiento histórico).
+- `bloquear_aprobadas`: se rechaza con `409` si las fechas coinciden con una reserva aprobada o finalizada (`A`/`F`).
+- `bloquear_todas`: se rechaza con `409` si coinciden con cualquier reserva pendiente, aprobada o finalizada (`P`/`A`/`F`).
+
+En todos los modos sigue activa la regla de que solo una reserva aprobada o finalizada ocupa cada fecha.
+
 ## Autenticación y permisos
 
-Todas las rutas, salvo `/`, `GET /health` y `POST /auth/login`, requieren el header `Authorization: Bearer <token>`.
+Todas las rutas, salvo `/`, `GET /health`, `POST /auth/login` y las de `/publico`, requieren el header `Authorization: Bearer <token>`.
 El token se obtiene en `POST /auth/login` y caduca a las 8 horas. En Swagger usa el botón **Authorize**.
 
 | Acción | admin | staff | viewer |
@@ -91,7 +120,16 @@ Protecciones: nadie puede eliminarse a sí mismo y siempre debe quedar al menos 
 
 Para cambiar permisos usa `@Roles(...)` en el controlador. Una ruta nueva sin `@Roles()` queda solo para admin.
 
-Límites de peticiones por IP: 100 por minuto en general y 5 intentos de login por minuto (responde `429`).
+Límites de peticiones por IP: 100 por minuto en general, 5 intentos de login por minuto y los de `/publico` (por defecto 5 solicitudes por hora y 60 consultas por minuto, configurables). Al superarlos responde `429`.
+
+### Endpoints públicos (sin sesión)
+
+Para que las iglesias soliciten el campamento desde la web sin cuenta. Nunca devuelven nombres de iglesias, contactos ni ids de otras reservas: solo días.
+
+- **Límite por IP** en solicitudes y consultas (variables `PUBLICO_*`).
+- **Campo trampa** `sitioWeb`: el formulario lo oculta y debe llegar vacío. Si llega relleno se responde como un éxito pero no se guarda nada, y se registra en el log.
+- **CAPTCHA preparado**: interfaz `VerificadorCaptcha` con una implementación nula por defecto, elegida por `CAPTCHA_PROVEEDOR`; el DTO acepta `captchaToken`. Cómo añadir Turnstile o reCAPTCHA: `src/publico/captcha/README.md`.
+- **Auditoría**: la reserva creada queda en el historial con el motivo «Solicitud pública» y la IP de origen (columna `ip` de `historial_cambio`). Detrás de un proxy define `TRUST_PROXY` para que la IP sea la real.
 
 ## Ejecutar la aplicación
 
@@ -244,6 +282,7 @@ src/
 - **una sola reserva por fecha:** varias iglesias pueden solicitar (`P`) fechas que se cruzan, pero solo una reserva aprobada o finalizada (`A`/`F`) puede ocupar cada fecha. En PostgreSQL lo garantiza además una restricción de exclusión de la base de datos, aunque dos aprobaciones lleguen a la vez
 - al aprobar se indican qué solicitudes pendientes que se cruzan se rechazan; las demás quedan pendientes y bloqueadas hasta que la aprobada se cancele
 - el estado cambia solo con `aprobar`, `rechazar`, `cancelar` y `finalizar` (no con `PATCH`): `P→A|R|C`, `A→C|F`; `R`, `C` y `F` son finales
+- con `RESERVAS_COINCIDENCIAS=bloquear_aprobadas` o `bloquear_todas`, las solicitudes y cambios de fechas que coinciden con otras reservas se rechazan con 409 (ver «Configuración general del campamento»)
 - sin límite de personas. Opcionalmente se puede fijar un máximo por reserva con `campamento.capacidadMaximaTotal` en `config.yaml`
 - no se pueden añadir comidas ni habitaciones inactivas
 
@@ -306,6 +345,13 @@ Resumen rápido:
 
 ### Historial (solo admin)
 - `GET /historial?entidad=&entidadId=`
+
+### Públicos (sin sesión)
+- `GET /publico/configuracion`
+- `GET /publico/disponibilidad?fechaInicio=&fechaFin=`
+- `GET /publico/calendario?mes=YYYY-MM`
+- `GET /publico/catalogo`
+- `POST /publico/solicitudes`
 
 ## Pruebas
 

@@ -21,13 +21,19 @@ Si tu API corre en otro puerto, modifica esa variable antes de ejecutar las peti
 
 ## Autenticación
 
-Todas las rutas (salvo `/` y `/auth/login`) requieren un token JWT. La colección lo envía
+Todas las rutas (salvo `/`, `/auth/login` y la carpeta `publico`) requieren un token JWT. La colección lo envía
 automáticamente como `Bearer {{token}}`.
 
 1. En el entorno `local`, pon en `adminPassword` el valor de `ADMIN_PASSWORD` de tu `.env`
    (es una variable secreta: Bruno la guarda solo en tu equipo, no en estos archivos).
 2. Ejecuta `auth/Login`: guarda el token en la variable `token`.
 3. El resto de peticiones ya lo usan. El token caduca a las 8 horas; vuelve a hacer login.
+
+## Endpoints públicos
+
+La carpeta `publico` prueba el formulario de reservas sin sesión (`auth: none`): configuración,
+disponibilidad, calendario, catálogo, enviar una solicitud y el campo trampa. Ten en cuenta el
+límite por IP de las solicitudes (5 por hora por defecto, `PUBLICO_SOLICITUDES_LIMITE`).
 
 ## Importar en Bruno
 

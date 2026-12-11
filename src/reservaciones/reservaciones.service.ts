@@ -4,7 +4,6 @@ import {
   Injectable,
   NotFoundException,
 } from '@nestjs/common';
-import { ConfigService } from '@nestjs/config';
 import { InjectDataSource } from '@nestjs/typeorm';
 import {
   DataSource,
@@ -16,6 +15,7 @@ import {
   QueryFailedError,
 } from 'typeorm';
 import { multiplicar, sumar } from '../common/dinero';
+import { ConfiguracionCampamentoService } from '../config/configuracion-campamento.service';
 import { hoy, noches, seSolapan, toDia } from '../common/fechas';
 import { Comida } from '../comidas/entities/comida.entity';
 import { Habitacione } from '../habitaciones/entities/habitacione.entity';
@@ -35,6 +35,18 @@ import { ESTADOS_ABIERTOS } from './precios-reserva.service';
 
 /** Estados que ocupan el campamento en exclusiva: solo uno por fecha. */
 export const ESTADOS_EXCLUSIVOS: EstadoReserva[] = ['A', 'F'];
+
+/** Estados que cuentan como coincidencia en el modo `bloquear_todas`. */
+export const ESTADOS_VIGENTES: EstadoReserva[] = ['P', 'A', 'F'];
+
+/** Opciones de creación y edición. */
+export interface OpcionesReserva {
+  /**
+   * Petición del público: los errores de coincidencia no revelan datos de
+   * otras reservas (ni ids, ni iglesias).
+   */
+  publico?: boolean;
+}
 
 export interface ResumenReserva {
   id: number;
@@ -89,7 +101,7 @@ export class ReservacionesService {
   constructor(
     @InjectDataSource() private readonly dataSource: DataSource,
     private readonly historialService: HistorialService,
-    private readonly configService: ConfigService,
+    private readonly configuracion: ConfiguracionCampamentoService,
   ) {}
 
   // ---------------------------------------------------------------- lectura
@@ -127,7 +139,10 @@ export class ReservacionesService {
 
   // ------------------------------------------------------- crear y editar
 
-  async create(dto: CreateReservacioneDto): Promise<Reservacione> {
+  async create(
+    dto: CreateReservacioneDto,
+    opciones: OpcionesReserva = {},
+  ): Promise<Reservacione> {
     this.validarTextos(
       dto.nombreIglesia,
       dto.nombreContacto,
@@ -137,6 +152,13 @@ export class ReservacionesService {
     this.validarCapacidad(dto.cantPersonas);
 
     return this.dataSource.transaction(async (manager) => {
+      await this.aplicarModoCoincidencias(
+        manager,
+        dto.fechaInicio,
+        dto.fechaFin,
+        undefined,
+        opciones,
+      );
       const habitaciones = await this.lineasHabitacion(
         manager,
         dto.habitacionesIds ?? [],
@@ -198,8 +220,11 @@ export class ReservacionesService {
         this.validarCapacidad(dto.cantPersonas);
       }
 
-      if (actual.estado === 'A' && fechasCambian) {
-        await this.asegurarFechasLibres(manager, fechaInicio, fechaFin, id);
+      if (fechasCambian) {
+        if (actual.estado === 'A') {
+          await this.asegurarFechasLibres(manager, fechaInicio, fechaFin, id);
+        }
+        await this.aplicarModoCoincidencias(manager, fechaInicio, fechaFin, id);
       }
 
       // Habitaciones: las que siguen conservan su precio; las nuevas toman el vigente.
@@ -454,6 +479,58 @@ export class ReservacionesService {
     }
   }
 
+  /**
+   * Aplica `RESERVAS_COINCIDENCIAS` a una solicitud nueva o a un cambio de
+   * fechas. Con `permitir` no hace nada; con `bloquear_aprobadas` rechaza si
+   * las fechas chocan con una reserva A/F; con `bloquear_todas`, con cualquier
+   * P/A/F.
+   */
+  private async aplicarModoCoincidencias(
+    manager: EntityManager,
+    fechaInicio: string,
+    fechaFin: string,
+    excluirId?: number,
+    opciones: OpcionesReserva = {},
+  ): Promise<void> {
+    const modo = this.configuracion.coincidencias;
+    if (modo === 'permitir') return;
+    const estados =
+      modo === 'bloquear_todas' ? ESTADOS_VIGENTES : ESTADOS_EXCLUSIVOS;
+    const coincidentes = await this.solapadas(
+      manager,
+      fechaInicio,
+      fechaFin,
+      estados,
+      excluirId,
+    );
+    if (coincidentes.length === 0) return;
+
+    const motivo =
+      modo === 'bloquear_todas'
+        ? 'Las fechas coinciden con otra solicitud o reserva del campamento'
+        : 'Las fechas coinciden con una reserva ya aprobada';
+    if (opciones.publico) {
+      throw new ConflictException({
+        statusCode: 409,
+        error: 'Conflict',
+        message: `${motivo}. Elige otras fechas.`,
+        regla: modo,
+      });
+    }
+    throw new ConflictException({
+      statusCode: 409,
+      error: 'Conflict',
+      message: `${motivo} (modo ${modo}): ${coincidentes
+        .map(
+          (r) =>
+            `reserva ${r.id} (${r.nombreIglesia}, ${toDia(r.fechaInicio)} a ${toDia(r.fechaFin)}, estado ${r.estado})`,
+        )
+        .join('; ')}`,
+      regla: modo,
+      reservasCoincidentes: coincidentes.map(resumen),
+    });
+  }
+
   private asegurarEstado(
     reserva: Reservacione,
     permitidos: EstadoReserva[],
@@ -502,10 +579,8 @@ export class ReservacionesService {
    * solo hay una reserva por fecha, equivale a un máximo de personas por reserva.
    */
   private validarCapacidad(cantPersonas: number): void {
-    const maximo = this.configService.get<number>(
-      'campamento.capacidadMaximaTotal',
-    );
-    if (maximo !== undefined && maximo !== null && cantPersonas > maximo) {
+    const maximo = this.configuracion.valores.capacidadMaximaTotal;
+    if (maximo !== null && cantPersonas > maximo) {
       throw new BadRequestException(
         `El campamento admite como máximo ${maximo} personas (se pidieron ${cantPersonas})`,
       );

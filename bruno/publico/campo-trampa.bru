@@ -1,0 +1,27 @@
+meta {
+  name: Campo trampa (no guarda nada)
+  type: http
+  seq: 6
+}
+
+post {
+  url: {{baseUrl}}/publico/solicitudes
+  body: json
+  auth: none
+}
+
+body:json {
+  {
+    "nombreIglesia": "Bot",
+    "nombreContacto": "Bot",
+    "telefonoContacto": "000",
+    "fechaInicio": "2027-11-10",
+    "fechaFin": "2027-11-12",
+    "cantPersonas": 80,
+    "sitioWeb": "https://spam.example"
+  }
+}
+
+docs {
+  Responde 201 como si fuera un éxito, pero no guarda la solicitud y deja un aviso en el log.
+}

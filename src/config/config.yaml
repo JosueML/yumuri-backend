@@ -1,3 +1,5 @@
+# Valores por defecto. Las variables CAMPAMENTO_NOMBRE, CAMPAMENTO_DIRECCION,
+# CAMPAMENTO_TELEFONO y CAMPAMENTO_EMAIL tienen prioridad sobre estos.
 campamento:
   nombre: Campamento Yumuri
   # Sin límite de personas. Como solo hay una reserva por fecha, para limitar

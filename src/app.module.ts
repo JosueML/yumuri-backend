@@ -11,6 +11,8 @@ import { HealthController } from './health/health.controller';
 import { HabitacionesModule } from './habitaciones/habitaciones.module';
 import { ReservacionesModule } from './reservaciones/reservaciones.module';
 import configuration from './config/configuration';
+import { ConfiguracionCampamentoModule } from './config/configuracion-campamento.service';
+import { PublicoModule } from './publico/publico.module';
 import {
   resolveDbMigrationsRun,
   resolveDbSynchronize,
@@ -92,6 +94,7 @@ import { UsuariosModule } from './usuarios/usuarios.module';
         };
       },
     }),
+    ConfiguracionCampamentoModule,
     AuthModule,
     HistorialModule,
     AuditoriaModule,
@@ -99,6 +102,7 @@ import { UsuariosModule } from './usuarios/usuarios.module';
     HabitacionesModule,
     ReservacionesModule,
     UsuariosModule,
+    PublicoModule,
   ],
   controllers: [AppController, HealthController],
   providers: [AppService],
