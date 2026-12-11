@@ -229,6 +229,59 @@ CORS_ORIGINS=https://app.campamento.com
 de Dokploy, así que la base no necesita puerto expuesto. Las migraciones se aplican solas al arrancar;
 comprueba que todo va bien con `GET /health` (`"db":"ok"`).
 
+## Datos de demostración
+
+Para probar la API (o el frontend) en un entorno vacío hay un conjunto de datos de ejemplo:
+
+- **8 habitaciones** (cabañas, albergues, dormitorio y habitaciones pequeñas), con y sin aire acondicionado y
+  precios por noche de 20 a 60 USD.
+- **Menú** de desayunos (`D`), almuerzos (`M`) y cenas (`C`) con precios por persona.
+- **Usuarios de ejemplo**, uno por rol distinto de admin: `recepcion@campamento.local` (`staff`) y
+  `consulta@campamento.local` (`viewer`). Su contraseña es la de `DATOS_DEMO_PASSWORD`; si no está definida
+  (o no tiene entre 8 y 72 caracteres) no se crean y se avisa en el log. Nunca hay contraseñas fijas en el código.
+- **14 reservas** de iglesias de la zona, con fechas calculadas respecto al día de la carga y todas con
+  habitaciones y plan de comidas:
+  - 3 finalizadas en el pasado y una aprobada en curso;
+  - aprobadas futuras; con la primera se cruzan dos pendientes que también se cruzan entre sí
+    (para probar la aprobación con conflictos);
+  - una pendiente sin conflictos, dos rechazadas (una al aprobar otra reserva) y dos canceladas
+    (una pendiente y una aprobada), todas con `motivoEstado`.
+- **Un cambio de precio**: la «Cabaña Los Mangos» sube de 35 a 40 USD; las reservas pendientes que la usan
+  toman el precio nuevo y las aprobadas mantienen el anterior (se ve en su historial de precios).
+
+Todo se crea con los mismos servicios que usa la API, así que respeta las validaciones (incluida la
+restricción de una sola reserva aprobada por fecha) y deja historial. Las reservas pasadas se crean «el día
+de su entrada» para pasar las mismas reglas que habrían tenido entonces.
+
+**Solo se carga si la base no tiene ninguna habitación, comida ni reserva** (contando las eliminadas). Si ya
+hay datos no hace nada y lo dice en el log, así que es seguro repetirlo.
+
+### Al arrancar (sin terminal, p. ej. en Dokploy)
+
+Añade en las variables de entorno de la aplicación y vuelve a desplegar:
+
+```env
+DATOS_DEMO=true
+DATOS_DEMO_PASSWORD=una-clave-de-prueba
+```
+
+En el log verás `Datos de demostración cargados: ...` (o `no cargados: la base ya tiene datos`). Si la carga
+falla, la API arranca igualmente y el error queda en el log. Por defecto `DATOS_DEMO` es `false`, también en
+producción: solo se activa con la variable explícita. Cuando ya no la necesites puedes quitarla.
+
+Con `RESERVAS_COINCIDENCIAS=bloquear_todas` las solicitudes que se cruzan no se pueden crear: se omiten
+(avisando en el log) y se carga el resto.
+
+### Desde la línea de comandos
+
+```bash
+pnpm datos:demo
+```
+
+Usa la misma configuración que la app (`.env`, `DATABASE_URL` o `DB_*`) y prepara el esquema igual que al arrancar
+(migraciones o synchronize). En el contenedor de producción (solo con el build): `pnpm datos:demo:prod`
+(o `node dist/datos-demo/cli`).
+
 ## Base de datos
 
 ### SQLite (desarrollo)
@@ -297,6 +350,7 @@ src/
 - `comidas`: menú del campamento
 - `habitaciones`: gestión de habitaciones
 - `reservaciones`: reservas del campamento
+- `datos-demo`: datos de demostración (`DATOS_DEMO=true` o `pnpm datos:demo`)
 
 ## Validaciones de negocio
 
@@ -404,6 +458,7 @@ pnpm run build
 pnpm exec jest --runInBand
 pnpm exec eslint .
 pnpm exec tsc --noEmit
+pnpm datos:demo
 ```
 
 ## Notas para frontend

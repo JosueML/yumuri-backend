@@ -11,6 +11,7 @@ import { HealthController } from './health/health.controller';
 import { HabitacionesModule } from './habitaciones/habitaciones.module';
 import { ReservacionesModule } from './reservaciones/reservaciones.module';
 import configuration from './config/configuration';
+import { DatosDemoModule } from './datos-demo/datos-demo.module';
 import { ConfiguracionCampamentoModule } from './config/configuracion-campamento.service';
 import { PublicoModule } from './publico/publico.module';
 import {
@@ -104,6 +105,7 @@ import { UsuariosModule } from './usuarios/usuarios.module';
     ReservacionesModule,
     UsuariosModule,
     PublicoModule,
+    DatosDemoModule,
   ],
   controllers: [AppController, HealthController],
   providers: [AppService],

@@ -134,6 +134,56 @@ jobs:
             -H 'Content-Type: application/json' \
             -d '{"email":"admin@ci.local","password":"Clave-ci-12345"}' | grep -q access_token
           echo "API arrancada y migrada usando solo DATABASE_URL"
+      - name: Crear bases vacías para los datos de demostración
+        env:
+          PGPASSWORD: postgres
+        run: |
+          psql -h localhost -U postgres -d yumuri -c 'CREATE DATABASE yumuri_demo'
+          psql -h localhost -U postgres -d yumuri -c 'CREATE DATABASE yumuri_demo_cli'
+      - name: Arrancar con DATOS_DEMO=true carga los datos respetando la restricción de exclusión
+        env:
+          DB_NAME: yumuri_demo
+          NODE_ENV: production
+          PORT: '3003'
+          JWT_SECRET: secreto-solo-para-ci-0123456789abcdefghij
+          ADMIN_EMAIL: admin@ci.local
+          ADMIN_PASSWORD: Clave-ci-12345
+          DATOS_DEMO: 'true'
+          DATOS_DEMO_PASSWORD: Demo-ci-12345
+        run: |
+          node dist/main.js > app-demo.log 2>&1 &
+          PID=$!
+          for i in $(seq 30); do curl -fs localhost:3003/health && break; sleep 1; done
+          grep -q 'Datos de demostración cargados' app-demo.log
+          TOKEN=$(curl -fs -X POST localhost:3003/auth/login \
+            -H 'Content-Type: application/json' \
+            -d '{"email":"consulta@campamento.local","password":"Demo-ci-12345"}' \
+            | node -pe 'JSON.parse(require("fs").readFileSync(0)).access_token')
+          curl -fs localhost:3003/reservaciones -H "Authorization: Bearer $TOKEN" > reservas.json
+          node -e '
+            const r = require("./reservas.json");
+            const estados = new Set(r.map((x) => x.estado));
+            console.log(r.length, "reservas, estados:", [...estados].sort().join(","));
+            if (r.length !== 14 || estados.size !== 5) process.exit(1);
+          '
+          kill $PID; wait $PID || true
+          # Segundo arranque: ya hay datos, no se carga nada.
+          node dist/main.js > app-demo-2.log 2>&1 &
+          PID=$!
+          for i in $(seq 30); do curl -fs localhost:3003/health && break; sleep 1; done
+          grep -q 'Datos de demostración no cargados: la base ya tiene datos' app-demo-2.log
+          kill $PID
+      - name: El script de datos de demostración carga una vez y después no hace nada
+        env:
+          DB_NAME: yumuri_demo_cli
+          NODE_ENV: production
+          JWT_SECRET: secreto-solo-para-ci-0123456789abcdefghij
+        run: |
+          pnpm run datos:demo:prod 2>&1 | tee demo-cli.log
+          grep -q 'Datos de demostración cargados' demo-cli.log
+          grep -q 'DATOS_DEMO_PASSWORD no está definida' demo-cli.log
+          pnpm run datos:demo:prod 2>&1 | tee demo-cli-2.log
+          grep -q 'Datos de demostración no cargados' demo-cli-2.log
       - name: Una DATABASE_URL inválida impide arrancar sin mostrar la contraseña
         env:
           DB_TYPE: ''
@@ -159,7 +209,7 @@ jobs:
           echo "Rechazada con un error claro y sin mostrar la contraseña"
       - name: Log de la API si algo falló
         if: failure()
-        run: cat app.log app-url.log app-invalida.log 2>/dev/null || true
+        run: cat app.log app-url.log app-invalida.log app-demo.log app-demo-2.log demo-cli.log demo-cli-2.log 2>/dev/null || true
 
   docker:
     name: Imagen Docker
