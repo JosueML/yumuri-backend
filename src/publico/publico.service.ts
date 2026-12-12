@@ -4,10 +4,12 @@ import {
   Inject,
   Injectable,
   Logger,
+  Optional,
 } from '@nestjs/common';
 import { InjectDataSource } from '@nestjs/typeorm';
 import { randomInt } from 'node:crypto';
 import { DataSource, In, LessThan, MoreThan, Not } from 'typeorm';
+import { codigoSolicitud } from '../common/codigo-solicitud';
 import { noches, toDia } from '../common/fechas';
 import { Comida } from '../comidas/entities/comida.entity';
 import {
@@ -15,6 +17,7 @@ import {
   ModoCoincidencias,
 } from '../config/configuracion-campamento';
 import { ConfiguracionCampamentoService } from '../config/configuracion-campamento.service';
+import { NotificacionesService } from '../correo/notificaciones.service';
 import { Habitacione } from '../habitaciones/entities/habitacione.entity';
 import { conContexto, contextoActual } from '../historial/contexto';
 import {
@@ -76,9 +79,7 @@ export interface RespuestaSolicitudPublica {
   disponibilidad?: { fechasLibres: boolean; aviso: string };
 }
 
-/** Código que se muestra al público: identifica la solicitud ante el campamento. */
-export const codigoSolicitud = (id: number) =>
-  `SOL-${String(id).padStart(6, '0')}`;
+export { codigoSolicitud };
 
 /** Suma días a 'YYYY-MM-DD' (en UTC, sin efectos de horario de verano). */
 function sumarDias(dia: string, n: number): string {
@@ -105,6 +106,8 @@ export class PublicoService {
     private readonly reservaciones: ReservacionesService,
     private readonly configuracion: ConfiguracionCampamentoService,
     @Inject(VERIFICADOR_CAPTCHA) private readonly captcha: VerificadorCaptcha,
+    // Opcional: sin él (p. ej. en tests) no se envían correos.
+    @Optional() private readonly notificaciones?: NotificacionesService,
   ) {}
 
   configuracionPublica() {
@@ -264,6 +267,7 @@ export class PublicoService {
     this.logger.log(
       `Solicitud pública ${codigoSolicitud(reserva.id)} recibida (ip ${ip ?? 'desconocida'})`,
     );
+    this.notificaciones?.solicitudPublicaRecibida(reserva);
 
     return {
       codigo: codigoSolicitud(reserva.id),

@@ -24,6 +24,8 @@ production.
 - **Users and roles:** JWT login with `admin`, `staff` and `viewer` roles, plus rate limiting.
 - **Public endpoints:** churches can check availability and send a booking request without an account, with
   per-IP limits, a honeypot field and a pluggable CAPTCHA interface.
+- **Email notifications (optional):** over SMTP, off until configured. Churches get an email when their request
+  is received, approved, rejected or cancelled; staff get one for each new public request.
 - **Swagger** docs at `/docs` and a `/health` endpoint for Docker and load balancers.
 
 ## Requirements
@@ -108,6 +110,47 @@ listing the accepted values.
 | `CAPTCHA_PROVEEDOR`, `CAPTCHA_SECRETO` | empty | Reserved for a CAPTCHA provider. None is implemented yet; see `src/publico/captcha/README.md` |
 | `PUBLICO_SOLICITUDES_LIMITE`, `PUBLICO_SOLICITUDES_VENTANA_MINUTOS` | `5`, `60` | Public requests allowed per IP per window |
 | `PUBLICO_CONSULTAS_LIMITE`, `PUBLICO_CONSULTAS_VENTANA_MINUTOS` | `60`, `1` | Public queries allowed per IP and endpoint per window |
+
+### Email (SMTP)
+
+Email is off while `SMTP_HOST` is empty: the app logs a warning on startup and sends nothing. Once `SMTP_HOST` is
+set, a missing or invalid required value stops the app on startup with a message naming the variable. The password
+is never logged.
+
+| Variable | Default | Description |
+|---|---|---|
+| `SMTP_HOST` | empty (email off) | SMTP server |
+| `SMTP_PORT` | `587` | SMTP port |
+| `SMTP_SECURE` | `true` on port 465, otherwise `false` | `true` for direct TLS (465); `false` uses STARTTLS when the server offers it (587) |
+| `SMTP_USER`, `SMTP_PASSWORD` | empty | Credentials. Set both, or neither for a server that needs no login |
+| `EMAIL_REMITENTE` | required with `SMTP_HOST` | "From" address, e.g. `Campamento Yumuri <reservas@example.com>` |
+| `EMAIL_AVISOS_PERSONAL` | empty | Staff addresses, comma-separated, that are told about new public requests |
+
+What gets sent, in Spanish, as plain text and simple HTML, signed with the camp's name and contact details
+(`CAMPAMENTO_*`; `CAMPAMENTO_EMAIL` is used as the Reply-To address):
+
+- To the church, only if the reservation has `emailContacto`: public request received, approved, rejected (with the
+  reason) and cancelled (with the reason). Pending requests rejected while approving another one are notified too.
+  Reservations entered by staff get no "received" email.
+- To staff (`EMAIL_AVISOS_PERSONAL`): each new public request.
+
+Emails go out after the change is saved, in the background. A failed send is logged and never fails or delays the
+request.
+
+Example with Gmail: turn on 2-Step Verification and create an
+[app password](https://myaccount.google.com/apppasswords); use it as `SMTP_PASSWORD`, not your normal password.
+
+```env
+SMTP_HOST=smtp.gmail.com
+SMTP_PORT=587
+SMTP_USER=camp.bookings@gmail.com
+SMTP_PASSWORD=your-16-char-app-password
+EMAIL_REMITENTE="Campamento Yumuri <camp.bookings@gmail.com>"
+EMAIL_AVISOS_PERSONAL=frontdesk@example.com,pastor@example.com
+```
+
+Other providers work the same way: Outlook/Microsoft 365 uses `smtp.office365.com` on port 587; transactional
+services such as Brevo, Mailgun or SendGrid give you a host, port, user and key to put in the same variables.
 
 ## Deployment
 
@@ -215,6 +258,7 @@ src/
   historial/      change history (before/after values)
   auditoria/      request audit log
   config/         camp settings (config.yaml + environment)
+  correo/         SMTP email notifications
   database/       TypeORM data source and connection options
   migrations/     PostgreSQL migrations
   datos-demo/     demo data

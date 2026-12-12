@@ -7,6 +7,7 @@ import { AppService } from './app.service';
 import { AuditoriaModule } from './auditoria/auditoria.module';
 import { AuthModule } from './auth/auth.module';
 import { ComidasModule } from './comidas/comidas.module';
+import { CorreoModule } from './correo/correo.module';
 import { HealthController } from './health/health.controller';
 import { HabitacionesModule } from './habitaciones/habitaciones.module';
 import { ReservacionesModule } from './reservaciones/reservaciones.module';
@@ -97,6 +98,7 @@ import { UsuariosModule } from './usuarios/usuarios.module';
       },
     }),
     ConfiguracionCampamentoModule,
+    CorreoModule,
     AuthModule,
     HistorialModule,
     AuditoriaModule,

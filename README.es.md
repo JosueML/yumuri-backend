@@ -104,6 +104,48 @@ Modos de `RESERVAS_COINCIDENCIAS` (se aplican igual a reservas del personal, sol
 
 En todos los modos sigue activa la regla de que solo una reserva aprobada o finalizada ocupa cada fecha.
 
+### Correo (SMTP)
+
+El correo está **desactivado** mientras `SMTP_HOST` esté vacía: al arrancar se avisa en el log y no se envía nada.
+Con `SMTP_HOST` definida, si falta un valor obligatorio o no es válido la app **no arranca** y el error dice qué
+variable revisar. La contraseña nunca se escribe en el log.
+
+| Variable | Por defecto | Qué hace |
+|---|---|---|
+| `SMTP_HOST` | vacía (sin correo) | Servidor SMTP |
+| `SMTP_PORT` | `587` | Puerto SMTP |
+| `SMTP_SECURE` | `true` con el puerto 465; si no, `false` | `true` = TLS directo (465); `false` = STARTTLS si el servidor lo ofrece (587) |
+| `SMTP_USER`, `SMTP_PASSWORD` | vacías | Credenciales. Las dos o ninguna (servidor sin autenticación) |
+| `EMAIL_REMITENTE` | obligatoria con `SMTP_HOST` | Dirección «De», p. ej. `Campamento Yumuri <reservas@ejemplo.com>` |
+| `EMAIL_AVISOS_PERSONAL` | vacía | Direcciones del personal, separadas por comas, que reciben las nuevas solicitudes públicas |
+
+Qué se envía (en español, texto y HTML sencillo, firmado con el nombre y contacto del campamento de las variables
+`CAMPAMENTO_*`; `CAMPAMENTO_EMAIL` se usa como dirección de respuesta):
+
+- A la iglesia, solo si la reserva tiene `emailContacto`: solicitud pública recibida, aprobada, rechazada (con el
+  motivo) y cancelada (con el motivo). También se avisa a las pendientes que se rechazan al aprobar otra. Las
+  reservas que crea el personal no reciben el correo de «recibida».
+- Al personal (`EMAIL_AVISOS_PERSONAL`): cada nueva solicitud pública.
+
+El envío se hace después de guardar, en segundo plano: un error solo queda en el log y nunca hace fallar ni
+retrasa la operación.
+
+Ejemplo con Gmail: activa la verificación en dos pasos y crea una
+[contraseña de aplicación](https://myaccount.google.com/apppasswords); úsala como `SMTP_PASSWORD`, no tu contraseña
+normal.
+
+```env
+SMTP_HOST=smtp.gmail.com
+SMTP_PORT=587
+SMTP_USER=reservas.campamento@gmail.com
+SMTP_PASSWORD=tu-contraseña-de-aplicación
+EMAIL_REMITENTE="Campamento Yumuri <reservas.campamento@gmail.com>"
+EMAIL_AVISOS_PERSONAL=recepcion@ejemplo.com,pastor@ejemplo.com
+```
+
+Con otros proveedores es igual: Outlook/Microsoft 365 usa `smtp.office365.com` en el puerto 587; servicios como
+Brevo, Mailgun o SendGrid dan un host, puerto, usuario y clave para las mismas variables.
+
 ## Autenticación y permisos
 
 Todas las rutas, salvo `/`, `GET /health`, `POST /auth/login` y las de `/publico`, requieren el header `Authorization: Bearer <token>`.
@@ -347,6 +389,7 @@ src/
   historial/      historial de cambios (antes y después)
   auditoria/      auditoría de peticiones
   config/         configuración del campamento (config.yaml + entorno)
+  correo/         avisos por correo (SMTP)
   database/       conexión de TypeORM
   migrations/     migraciones de PostgreSQL
   datos-demo/     datos de demostración
