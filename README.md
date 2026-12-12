@@ -227,8 +227,23 @@ Production uses TypeORM migrations (`src/migrations/`), which are PostgreSQL SQL
 ## Demo data
 
 To try the system on an empty database, `pnpm datos:demo` (or `DATOS_DEMO=true` on startup) loads sample rooms,
-meals, users and reservations. It only runs when the database has no rooms, meals or reservations. Example users
-get the password from `DATOS_DEMO_PASSWORD`; there are no hard-coded passwords.
+meals, users and 21 reservations. It only runs when the database has no rooms, meals or reservations (deleted ones
+included), so it is safe to leave on; with `DATOS_DEMO` unset or `false` it does nothing.
+
+- Reservation dates are computed from the day of the load (server time zone, `TZ`) and spread over about six months
+  before and after it: finished stays (`F`) in the past, one approved stay in progress, approved and pending ones
+  in the future (some pending ones overlap each other and an approved one), plus rejected and cancelled ones.
+  All have rooms, a meal plan and history, and one room has a price change with decisions on open reservations.
+- Everything goes through the same services as the API, so the "one approved reservation per date" rule (an
+  exclusion constraint in PostgreSQL) and `RESERVAS_COINCIDENCIAS` are respected. With `bloquear_todas`, the
+  overlapping requests are skipped (logged) and the rest is loaded.
+- Past reservations are already `F`: they do not depend on any automatic finishing job.
+- Example users (`recepcion@campamento.local`, `staff`; `consulta@campamento.local`, `viewer`) get the password from
+  `DATOS_DEMO_PASSWORD`; there are no hard-coded passwords. Without it, everything else is still loaded and the
+  log warns that the users were skipped.
+
+In the production container (no pnpm in the image) run `node dist/datos-demo/cli`. See
+[README.es.md](README.es.md#datos-de-demostración) for details.
 
 ## Roles
 
