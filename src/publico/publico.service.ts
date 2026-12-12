@@ -128,6 +128,8 @@ export class PublicoService {
       captcha: {
         activo: this.captcha.activo,
         proveedor: this.captcha.proveedor,
+        // Solo la clave pública del widget; el secreto nunca sale de aquí.
+        clavePublica: this.captcha.clavePublica,
       },
       maxDiasConsulta: MAX_DIAS_CONSULTA,
     };

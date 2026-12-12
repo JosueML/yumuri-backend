@@ -22,7 +22,7 @@ describe('resolverConfiguracionCampamento', () => {
       solicitudPublicaHabilitada: true,
       disponibilidadPublica: true,
       preciosPublicos: true,
-      captchaProveedor: null,
+      captcha: null,
       limites: {
         solicitudes: { limite: 5, ventanaMs: 60 * 60_000 },
         consultas: { limite: 60, ventanaMs: 60_000 },
@@ -113,14 +113,98 @@ describe('resolverConfiguracionCampamento', () => {
     }
   });
 
-  it('CAPTCHA_PROVEEDOR vacío desactiva el CAPTCHA; un proveedor desconocido impide arrancar', () => {
-    expect(
-      resolverConfiguracionCampamento({ CAPTCHA_PROVEEDOR: '' })
-        .captchaProveedor,
-    ).toBeNull();
-    expect(() =>
-      resolverConfiguracionCampamento({ CAPTCHA_PROVEEDOR: 'turnstile' }),
-    ).toThrow(/CAPTCHA_PROVEEDOR="turnstile" no está soportado/);
+  describe('CAPTCHA', () => {
+    const completo = {
+      CAPTCHA_SECRETO: 'secreto-de-prueba',
+      CAPTCHA_CLAVE_PUBLICA: 'clave-publica-de-prueba',
+    };
+
+    it('CAPTCHA_PROVEEDOR vacío desactiva el CAPTCHA aunque haya claves', () => {
+      expect(
+        resolverConfiguracionCampamento({ CAPTCHA_PROVEEDOR: '', ...completo })
+          .captcha,
+      ).toBeNull();
+    });
+
+    it.each(['turnstile', 'recaptcha', 'hcaptcha'])(
+      'acepta %s con secreto y clave pública',
+      (proveedor) => {
+        expect(
+          resolverConfiguracionCampamento({
+            CAPTCHA_PROVEEDOR: ` ${proveedor.toUpperCase()} `,
+            ...completo,
+          }).captcha,
+        ).toEqual({
+          proveedor,
+          secreto: 'secreto-de-prueba',
+          clavePublica: 'clave-publica-de-prueba',
+          puntuacionMinima: 0.5,
+        });
+      },
+    );
+
+    it('un proveedor desconocido impide arrancar', () => {
+      expect(() =>
+        resolverConfiguracionCampamento({
+          CAPTCHA_PROVEEDOR: 'friendlycaptcha',
+          ...completo,
+        }),
+      ).toThrow(
+        /CAPTCHA_PROVEEDOR="friendlycaptcha" no está soportado.*turnstile, recaptcha, hcaptcha/,
+      );
+    });
+
+    it('sin secreto o sin clave pública la app no arranca', () => {
+      expect(() =>
+        resolverConfiguracionCampamento({ CAPTCHA_PROVEEDOR: 'turnstile' }),
+      ).toThrow(/necesita CAPTCHA_SECRETO y CAPTCHA_CLAVE_PUBLICA/);
+      expect(() =>
+        resolverConfiguracionCampamento({
+          CAPTCHA_PROVEEDOR: 'recaptcha',
+          CAPTCHA_SECRETO: 'secreto-de-prueba',
+          CAPTCHA_CLAVE_PUBLICA: '  ',
+        }),
+      ).toThrow(/necesita CAPTCHA_CLAVE_PUBLICA\./);
+      expect(() =>
+        resolverConfiguracionCampamento({
+          CAPTCHA_PROVEEDOR: 'hcaptcha',
+          CAPTCHA_CLAVE_PUBLICA: 'clave-publica-de-prueba',
+        }),
+      ).toThrow(/necesita CAPTCHA_SECRETO\./);
+    });
+
+    it('el error no muestra el secreto', () => {
+      let mensaje = '';
+      try {
+        resolverConfiguracionCampamento({
+          CAPTCHA_PROVEEDOR: 'turnstile',
+          CAPTCHA_SECRETO: 'secreto-de-prueba',
+        });
+      } catch (error) {
+        mensaje = (error as Error).message;
+      }
+      expect(mensaje).toMatch(/CAPTCHA_CLAVE_PUBLICA/);
+      expect(mensaje).not.toContain('secreto-de-prueba');
+    });
+
+    it('CAPTCHA_PUNTUACION_MINIMA es configurable entre 0 y 1', () => {
+      expect(
+        resolverConfiguracionCampamento({
+          CAPTCHA_PROVEEDOR: 'recaptcha',
+          ...completo,
+          CAPTCHA_PUNTUACION_MINIMA: '0.7',
+        }).captcha?.puntuacionMinima,
+      ).toBe(0.7);
+      for (const valor of ['-0.1', '1.5', 'alta']) {
+        expect(() =>
+          resolverConfiguracionCampamento({
+            CAPTCHA_PROVEEDOR: 'recaptcha',
+            ...completo,
+            CAPTCHA_PUNTUACION_MINIMA: valor,
+          }),
+        ).toThrow(/CAPTCHA_PUNTUACION_MINIMA/);
+      }
+    });
   });
 
   it('valida capacidadMaximaTotal del YAML', () => {

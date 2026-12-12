@@ -89,8 +89,10 @@ Se lee y valida al arrancar en `ConfiguracionCampamentoService` (`src/config/`).
 | `SOLICITUD_PUBLICA_HABILITADA` | `true` | Permite enviar solicitudes sin sesión (`POST /publico/solicitudes`); si es `false`, responde 403 |
 | `DISPONIBILIDAD_PUBLICA` | `true` | Permite consultar disponibilidad y calendario sin sesión; si es `false`, responden 403 |
 | `PRECIOS_PUBLICOS` | `true` | Muestra precios en el catálogo público y costos estimados en la respuesta de la solicitud |
-| `CAPTCHA_PROVEEDOR` | vacío (sin CAPTCHA) | Proveedor de CAPTCHA para la solicitud pública. Aún no hay ninguno implementado: ver `src/publico/captcha/README.md` |
-| `CAPTCHA_SECRETO` | — | Reservada para el secreto del proveedor de CAPTCHA cuando se integre uno |
+| `CAPTCHA_PROVEEDOR` | vacío (sin CAPTCHA) | CAPTCHA de la solicitud pública: `turnstile`, `recaptcha` o `hcaptcha`. Ver `src/publico/captcha/README.md` |
+| `CAPTCHA_SECRETO` | — | Clave secreta del proveedor. Obligatoria si hay proveedor; solo se usa en el servidor y nunca se devuelve |
+| `CAPTCHA_CLAVE_PUBLICA` | — | Clave pública del widget (site key). Obligatoria si hay proveedor; se devuelve en `GET /publico/configuracion` |
+| `CAPTCHA_PUNTUACION_MINIMA` | `0.5` | Solo reCAPTCHA v3: puntuación mínima (0 a 1) para aceptar la solicitud |
 | `PUBLICO_SOLICITUDES_LIMITE` | `5` | Solicitudes públicas por IP dentro de la ventana |
 | `PUBLICO_SOLICITUDES_VENTANA_MINUTOS` | `60` | Ventana del límite anterior, en minutos |
 | `PUBLICO_CONSULTAS_LIMITE` | `60` | Consultas públicas (`GET /publico/...`) por IP y por endpoint dentro de la ventana |
@@ -150,7 +152,7 @@ Para que las iglesias soliciten el campamento desde la web sin cuenta. Nunca dev
 
 - **Límite por IP** en solicitudes y consultas (variables `PUBLICO_*`).
 - **Campo trampa** `sitioWeb`: el formulario lo oculta y debe llegar vacío. Si llega relleno se responde como un éxito pero no se guarda nada, y se registra en el log.
-- **CAPTCHA preparado**: interfaz `VerificadorCaptcha` con una implementación nula por defecto, elegida por `CAPTCHA_PROVEEDOR`; el DTO acepta `captchaToken`. Cómo añadir Turnstile o reCAPTCHA: `src/publico/captcha/README.md`.
+- **CAPTCHA opcional**: Cloudflare Turnstile, Google reCAPTCHA (v2 y v3, con puntuación mínima) o hCaptcha, elegido con `CAPTCHA_PROVEEDOR`. El servidor verifica `captchaToken` con el proveedor (timeout de 5 s; cualquier fallo rechaza la solicitud con 400). Cómo activarlo: `src/publico/captcha/README.md`.
 - **Auditoría**: la reserva creada queda en el historial con el motivo «Solicitud pública» y la IP de origen (columna `ip` de `historial_cambio`). Detrás de un proxy define `TRUST_PROXY` para que la IP sea la real.
 
 ## Ejecutar la aplicación

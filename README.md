@@ -23,7 +23,7 @@ production.
   and why. Deletes are soft.
 - **Users and roles:** JWT login with `admin`, `staff` and `viewer` roles, plus rate limiting.
 - **Public endpoints:** churches can check availability and send a booking request without an account, with
-  per-IP limits, a honeypot field and a pluggable CAPTCHA interface.
+  per-IP limits, a honeypot field and an optional CAPTCHA (Cloudflare Turnstile, Google reCAPTCHA v2/v3 or hCaptcha).
 - **Swagger** docs at `/docs` and a `/health` endpoint for Docker and load balancers.
 
 ## Requirements
@@ -106,7 +106,10 @@ listing the accepted values.
 | `SOLICITUD_PUBLICA_HABILITADA` | `true` | Allow booking requests without an account |
 | `DISPONIBILIDAD_PUBLICA` | `true` | Allow checking availability without an account |
 | `PRECIOS_PUBLICOS` | `true` | Show prices in the public catalog |
-| `CAPTCHA_PROVEEDOR`, `CAPTCHA_SECRETO` | empty | Reserved for a CAPTCHA provider. None is implemented yet; see `src/publico/captcha/README.md` |
+| `CAPTCHA_PROVEEDOR` | empty (no CAPTCHA) | CAPTCHA for public requests: `turnstile`, `recaptcha` or `hcaptcha`. See `src/publico/captcha/README.md` |
+| `CAPTCHA_SECRETO` | — | Provider secret key. Required when a provider is set; only used server-side, never returned |
+| `CAPTCHA_CLAVE_PUBLICA` | — | Widget site key. Required when a provider is set; returned in `GET /publico/configuracion` |
+| `CAPTCHA_PUNTUACION_MINIMA` | `0.5` | reCAPTCHA v3 only: minimum score (0 to 1) to accept a request |
 | `PUBLICO_SOLICITUDES_LIMITE`, `PUBLICO_SOLICITUDES_VENTANA_MINUTOS` | `5`, `60` | Public requests allowed per IP per window |
 | `PUBLICO_CONSULTAS_LIMITE`, `PUBLICO_CONSULTAS_VENTANA_MINUTOS` | `60`, `1` | Public queries allowed per IP and endpoint per window |
 

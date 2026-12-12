@@ -17,7 +17,7 @@ import { PublicoService } from './publico.service';
       provide: VERIFICADOR_CAPTCHA,
       inject: [ConfiguracionCampamentoService],
       useFactory: (configuracion: ConfiguracionCampamentoService) =>
-        crearVerificadorCaptcha(configuracion.valores.captchaProveedor),
+        crearVerificadorCaptcha(configuracion.valores.captcha),
     },
   ],
 })

@@ -780,13 +780,13 @@ GET /publico/configuracion
     "modo": "permitir",
     "descripcion": "Se aceptan solicitudes aunque coincidan con otras; el campamento decide cuál aprueba. Solo los días ocupados por una reserva aprobada no están disponibles."
   },
-  "captcha": { "activo": false, "proveedor": null },
+  "captcha": { "activo": false, "proveedor": null, "clavePublica": null },
   "maxDiasConsulta": 366
 }
 ```
 
 - `coincidencias.modo`: `permitir`, `bloquear_aprobadas` o `bloquear_todas` (`RESERVAS_COINCIDENCIAS`). `descripcion` se puede mostrar tal cual.
-- `captcha.activo`: si es `true`, el formulario debe mostrar el widget de `captcha.proveedor` y enviar `captchaToken`. Hoy siempre es `false`.
+- `captcha.activo`: si es `true`, el formulario debe mostrar el widget de `captcha.proveedor` (`turnstile`, `recaptcha` o `hcaptcha`) con la clave pública `captcha.clavePublica` (site key) y enviar el token en `captchaToken`. Sin CAPTCHA (`CAPTCHA_PROVEEDOR` vacío): `{ "activo": false, "proveedor": null, "clavePublica": null }`. El secreto del proveedor nunca se devuelve. Ejemplo con Turnstile: `{ "activo": true, "proveedor": "turnstile", "clavePublica": "0x4AAAAAAA..." }`.
 - `capacidadMaximaTotal`: máximo de personas por reserva, o `null` si no hay límite.
 
 ### 9.2 Disponibilidad de un rango

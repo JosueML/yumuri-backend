@@ -16,7 +16,28 @@ export const MODOS_COINCIDENCIAS = [
 export type ModoCoincidencias = (typeof MODOS_COINCIDENCIAS)[number];
 
 /** Proveedores de CAPTCHA implementados. Vacío = sin CAPTCHA. */
-export const PROVEEDORES_CAPTCHA: readonly string[] = [];
+export const PROVEEDORES_CAPTCHA = [
+  'turnstile',
+  'recaptcha',
+  'hcaptcha',
+] as const;
+export type ProveedorCaptcha = (typeof PROVEEDORES_CAPTCHA)[number];
+
+/** Puntuación mínima por defecto de reCAPTCHA v3 (`CAPTCHA_PUNTUACION_MINIMA`). */
+export const PUNTUACION_MINIMA_CAPTCHA = 0.5;
+
+/**
+ * CAPTCHA activo. El secreto solo se usa para hablar con el proveedor y nunca
+ * se devuelve en ninguna respuesta.
+ */
+export interface ConfiguracionCaptcha {
+  proveedor: ProveedorCaptcha;
+  secreto: string;
+  /** Clave pública del widget (site key); la expone `GET /publico/configuracion`. */
+  clavePublica: string;
+  /** Mínimo exigido cuando la respuesta trae `score` (reCAPTCHA v3). */
+  puntuacionMinima: number;
+}
 
 export interface LimitePeticiones {
   /** Peticiones permitidas por IP dentro de la ventana. */
@@ -38,7 +59,8 @@ export interface ConfiguracionCampamento {
   solicitudPublicaHabilitada: boolean;
   disponibilidadPublica: boolean;
   preciosPublicos: boolean;
-  captchaProveedor: string | null;
+  /** `null` si `CAPTCHA_PROVEEDOR` está vacío (sin CAPTCHA). */
+  captcha: ConfiguracionCaptcha | null;
   limites: {
     solicitudes: LimitePeticiones;
     consultas: LimitePeticiones;
@@ -95,19 +117,47 @@ function parseEnteroPositivo(
   return numero;
 }
 
-function parseCaptcha(valor: string | undefined): string | null {
-  const normalizado = valor?.trim().toLowerCase();
-  if (!normalizado) return null;
-  if (!PROVEEDORES_CAPTCHA.includes(normalizado)) {
+function parsePuntuacion(valor: string | undefined): number {
+  const normalizado = valor?.trim();
+  if (!normalizado) return PUNTUACION_MINIMA_CAPTCHA;
+  const numero = Number(normalizado);
+  if (!Number.isFinite(numero) || numero < 0 || numero > 1) {
     throw new Error(
-      `CAPTCHA_PROVEEDOR="${valor}" no está soportado todavía. ` +
-        (PROVEEDORES_CAPTCHA.length
-          ? `Valores posibles: ${PROVEEDORES_CAPTCHA.join(', ')}. `
-          : 'Aún no hay ningún proveedor implementado: déjala vacía. ') +
-        'Ver src/publico/captcha/README.md para añadir uno.',
+      `Valor inválido para CAPTCHA_PUNTUACION_MINIMA: "${valor}". Debe ser un número entre 0 y 1 (p. ej. 0.5).`,
     );
   }
-  return normalizado;
+  return numero;
+}
+
+function parseCaptcha(env: EnvVars): ConfiguracionCaptcha | null {
+  const valor = env.CAPTCHA_PROVEEDOR;
+  const normalizado = valor?.trim().toLowerCase();
+  if (!normalizado) return null;
+  if (!(PROVEEDORES_CAPTCHA as readonly string[]).includes(normalizado)) {
+    throw new Error(
+      `CAPTCHA_PROVEEDOR="${valor}" no está soportado. ` +
+        `Valores posibles: ${PROVEEDORES_CAPTCHA.join(', ')} (o vacío para desactivar el CAPTCHA).`,
+    );
+  }
+  const secreto = texto(env.CAPTCHA_SECRETO);
+  const clavePublica = texto(env.CAPTCHA_CLAVE_PUBLICA);
+  const faltan = [
+    secreto ? null : 'CAPTCHA_SECRETO',
+    clavePublica ? null : 'CAPTCHA_CLAVE_PUBLICA',
+  ].filter((nombre): nombre is string => nombre !== null);
+  if (!secreto || !clavePublica) {
+    throw new Error(
+      `CAPTCHA_PROVEEDOR="${normalizado}" necesita ${faltan.join(' y ')}. ` +
+        'Copia la clave secreta y la clave pública (site key) del panel del proveedor, ' +
+        'o deja CAPTCHA_PROVEEDOR vacío para desactivar el CAPTCHA.',
+    );
+  }
+  return {
+    proveedor: normalizado as ProveedorCaptcha,
+    secreto,
+    clavePublica,
+    puntuacionMinima: parsePuntuacion(env.CAPTCHA_PUNTUACION_MINIMA),
+  };
 }
 
 function parseCapacidad(valor: unknown): number | null {
@@ -154,7 +204,7 @@ export function resolverConfiguracionCampamento(
       env.PRECIOS_PUBLICOS,
       true,
     ),
-    captchaProveedor: parseCaptcha(env.CAPTCHA_PROVEEDOR),
+    captcha: parseCaptcha(env),
     limites: resolverLimitesPublicos(env),
   };
 }
@@ -206,6 +256,9 @@ export const VARIABLES_CAMPAMENTO = [
   'DISPONIBILIDAD_PUBLICA',
   'PRECIOS_PUBLICOS',
   'CAPTCHA_PROVEEDOR',
+  'CAPTCHA_SECRETO',
+  'CAPTCHA_CLAVE_PUBLICA',
+  'CAPTCHA_PUNTUACION_MINIMA',
   'PUBLICO_SOLICITUDES_LIMITE',
   'PUBLICO_SOLICITUDES_VENTANA_MINUTOS',
   'PUBLICO_CONSULTAS_LIMITE',
