@@ -52,7 +52,7 @@ describe('ConfiguracionCampamentoService', () => {
         solicitudPublicaHabilitada: true,
         disponibilidadPublica: true,
         preciosPublicos: true,
-        captchaProveedor: null,
+        captcha: null,
       });
       expect(servicio.coincidencias).toBe('permitir');
     });
