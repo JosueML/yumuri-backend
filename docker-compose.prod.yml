@@ -69,6 +69,16 @@ services:
       CAPTCHA_SECRETO: ${CAPTCHA_SECRETO:-}
       CAPTCHA_CLAVE_PUBLICA: ${CAPTCHA_CLAVE_PUBLICA:-}
       CAPTCHA_PUNTUACION_MINIMA: ${CAPTCHA_PUNTUACION_MINIMA:-0.5}
+      # Correo SMTP. SMTP_HOST vacía = sin correos. Con SMTP_HOST hace falta EMAIL_REMITENTE
+      # (y SMTP_USER/SMTP_PASSWORD si el servidor pide autenticación). Ver .env.example.
+      SMTP_HOST: ${SMTP_HOST:-}
+      SMTP_PORT: ${SMTP_PORT:-587}
+      SMTP_SECURE: ${SMTP_SECURE:-}
+      SMTP_USER: ${SMTP_USER:-}
+      SMTP_PASSWORD: ${SMTP_PASSWORD:-}
+      EMAIL_REMITENTE: ${EMAIL_REMITENTE:-}
+      # Direcciones del personal que reciben las nuevas solicitudes, separadas por comas.
+      EMAIL_AVISOS_PERSONAL: ${EMAIL_AVISOS_PERSONAL:-}
     ports:
       - "${API_PORT:-3000}:3000"
 

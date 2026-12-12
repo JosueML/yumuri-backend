@@ -3,6 +3,7 @@ import {
   ConflictException,
   Injectable,
   NotFoundException,
+  Optional,
 } from '@nestjs/common';
 import { InjectDataSource } from '@nestjs/typeorm';
 import {
@@ -19,6 +20,7 @@ import { multiplicar, sumar } from '../common/dinero';
 import { ConfiguracionCampamentoService } from '../config/configuracion-campamento.service';
 import { hoy, noches, seSolapan, toDia } from '../common/fechas';
 import { Comida } from '../comidas/entities/comida.entity';
+import { NotificacionesService } from '../correo/notificaciones.service';
 import { Habitacione } from '../habitaciones/entities/habitacione.entity';
 import { conContexto, conMotivo } from '../historial/contexto';
 import { HistorialCambio } from '../historial/historial-cambio.entity';
@@ -106,6 +108,8 @@ export class ReservacionesService {
     @InjectDataSource() private readonly dataSource: DataSource,
     private readonly historialService: HistorialService,
     private readonly configuracion: ConfiguracionCampamentoService,
+    // Opcional: sin él (p. ej. en tests) no se envían correos.
+    @Optional() private readonly notificaciones?: NotificacionesService,
   ) {}
 
   // ---------------------------------------------------------------- lectura
@@ -304,7 +308,8 @@ export class ReservacionesService {
     id: number,
     dto: AprobarReservaDto,
   ): Promise<ResultadoAprobacion> {
-    return this.dataSource.transaction(async (manager) => {
+    const rechazadas: Reservacione[] = [];
+    const resultado = await this.dataSource.transaction(async (manager) => {
       const reserva = await this.cargar(manager, id, false);
       this.asegurarEstado(reserva, ['P'], 'aprobar');
       this.asegurarNoTerminada(reserva);
@@ -338,6 +343,7 @@ export class ReservacionesService {
         pendiente.estado = 'R';
         pendiente.motivoEstado = motivoRechazo;
         await conMotivo(motivoRechazo, () => manager.save(pendiente));
+        rechazadas.push(pendiente);
       }
 
       reserva.estado = 'A';
@@ -352,14 +358,34 @@ export class ReservacionesService {
           .map(resumen),
       };
     });
+    // Los correos salen después de confirmar la transacción, en segundo plano.
+    this.notificaciones?.reservaAprobada(resultado.reserva);
+    for (const r of rechazadas) this.notificaciones?.reservaRechazada(r);
+    return resultado;
   }
 
-  rechazar(id: number, motivo: string): Promise<Reservacione> {
-    return this.cambiarEstado(id, ['P'], 'R', 'rechazar', motivo.trim());
+  async rechazar(id: number, motivo: string): Promise<Reservacione> {
+    const reserva = await this.cambiarEstado(
+      id,
+      ['P'],
+      'R',
+      'rechazar',
+      motivo.trim(),
+    );
+    this.notificaciones?.reservaRechazada(reserva);
+    return reserva;
   }
 
-  cancelar(id: number, motivo: string): Promise<Reservacione> {
-    return this.cambiarEstado(id, ['P', 'A'], 'C', 'cancelar', motivo.trim());
+  async cancelar(id: number, motivo: string): Promise<Reservacione> {
+    const reserva = await this.cambiarEstado(
+      id,
+      ['P', 'A'],
+      'C',
+      'cancelar',
+      motivo.trim(),
+    );
+    this.notificaciones?.reservaCancelada(reserva);
+    return reserva;
   }
 
   finalizar(id: number): Promise<Reservacione> {
