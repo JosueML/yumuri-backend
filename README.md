@@ -82,6 +82,7 @@ All settings come from environment variables (`.env` in development). `.env.exam
 | `DB_MIGRATIONS_RUN` | Apply pending migrations on startup (PostgreSQL only). On by default when `DB_SYNCHRONIZE` is off |
 | `PORT` | HTTP port (default `3000`) |
 | `TZ` | Server time zone. **Must be the camp's time zone** (for example `America/Havana`): the API uses it to decide what "today" is |
+| `FINALIZAR_RESERVAS_AUTOMATICO` | Automatic finishing of approved reservations whose stay is over (see below). Default `true`; `false` turns it off |
 
 ### Security
 
@@ -108,6 +109,20 @@ listing the accepted values.
 | `CAPTCHA_PROVEEDOR`, `CAPTCHA_SECRETO` | empty | Reserved for a CAPTCHA provider. None is implemented yet; see `src/publico/captcha/README.md` |
 | `PUBLICO_SOLICITUDES_LIMITE`, `PUBLICO_SOLICITUDES_VENTANA_MINUTOS` | `5`, `60` | Public requests allowed per IP per window |
 | `PUBLICO_CONSULTAS_LIMITE`, `PUBLICO_CONSULTAS_VENTANA_MINUTOS` | `60`, `1` | Public queries allowed per IP and endpoint per window |
+
+### Automatic finishing of reservations
+
+On startup and then every hour, every approved reservation (`A`) whose stay is over moves to finished (`F`),
+just like `POST /reservaciones/:id/finalizar`. Stays are the half-open interval `[fechaInicio, fechaFin)`, so a
+stay is over when today (in the server's `TZ`) is on or after `fechaFin`: the checkout day already counts as
+finished. Pending, rejected, cancelled, deleted and ongoing or future approved reservations are never touched.
+
+Each change is recorded in `historial_cambio` with no user (`actorId` and `actorEmail` empty) and the reason
+`Finalización automática`, which tells it apart from a manual finish (`Reserva: finalizar`). It is safe with
+several instances or overlapping runs: each reservation is finished in its own transaction after re-checking its
+state (with the row locked on PostgreSQL), so none is finished twice, and a failure on one is logged without
+stopping the rest. Set `FINALIZAR_RESERVAS_AUTOMATICO=false` to finish reservations by hand only. The interval is
+`INTERVALO_FINALIZACION_MS` in `src/reservaciones/finalizacion-automatica.service.ts`.
 
 ## Deployment
 

@@ -46,6 +46,8 @@ services:
       CORS_ORIGINS: ${CORS_ORIGINS:?Define CORS_ORIGINS (origenes del frontend, separados por comas)}
       TRUST_PROXY: ${TRUST_PROXY:-}
       SWAGGER_ENABLED: ${SWAGGER_ENABLED:-false}
+      # Pasa a F las reservas aprobadas cuya estancia terminó (al arrancar y cada hora). false = desactivada.
+      FINALIZAR_RESERVAS_AUTOMATICO: ${FINALIZAR_RESERVAS_AUTOMATICO:-true}
       # Configuración general del campamento (vacías = valores de config.yaml).
       CAMPAMENTO_NOMBRE: ${CAMPAMENTO_NOMBRE:-}
       CAMPAMENTO_DIRECCION: ${CAMPAMENTO_DIRECCION:-}

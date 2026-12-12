@@ -10,6 +10,7 @@ import {
   EntityManager,
   In,
   LessThan,
+  LessThanOrEqual,
   MoreThan,
   Not,
   QueryFailedError,
@@ -19,7 +20,7 @@ import { ConfiguracionCampamentoService } from '../config/configuracion-campamen
 import { hoy, noches, seSolapan, toDia } from '../common/fechas';
 import { Comida } from '../comidas/entities/comida.entity';
 import { Habitacione } from '../habitaciones/entities/habitacione.entity';
-import { conMotivo } from '../historial/contexto';
+import { conContexto, conMotivo } from '../historial/contexto';
 import { HistorialCambio } from '../historial/historial-cambio.entity';
 import { HistorialService } from '../historial/historial.service';
 import { AprobarReservaDto } from './dto/cambio-estado.dto';
@@ -38,6 +39,9 @@ export const ESTADOS_EXCLUSIVOS: EstadoReserva[] = ['A', 'F'];
 
 /** Estados que cuentan como coincidencia en el modo `bloquear_todas`. */
 export const ESTADOS_VIGENTES: EstadoReserva[] = ['P', 'A', 'F'];
+
+/** Motivo que queda en el historial cuando el sistema finaliza una reserva. */
+export const MOTIVO_FINALIZACION_AUTOMATICA = 'Finalización automática';
 
 /** Opciones de creación y edición. */
 export interface OpcionesReserva {
@@ -362,6 +366,50 @@ export class ReservacionesService {
     return this.cambiarEstado(id, ['A'], 'F', 'finalizar');
   }
 
+  /**
+   * Ids de las reservas aprobadas cuya estancia ya terminó. La estancia es el
+   * intervalo [fechaInicio, fechaFin), así que termina cuando hoy ≥ fechaFin
+   * (el día de salida ya cuenta como terminada). Las eliminadas no se incluyen.
+   */
+  async aprobadasTerminadas(): Promise<number[]> {
+    const reservas = await this.dataSource.getRepository(Reservacione).find({
+      select: { id: true },
+      where: { estado: 'A', fechaFin: LessThanOrEqual(hoy()) },
+      order: { id: 'ASC' },
+    });
+    return reservas.map((r) => r.id);
+  }
+
+  /**
+   * Finaliza una reserva aprobada cuya estancia terminó, sin usuario humano:
+   * el historial queda sin actor y con el motivo
+   * {@link MOTIVO_FINALIZACION_AUTOMATICA}. Devuelve `false` sin cambiar nada
+   * si la reserva ya no existe, ya no está aprobada (p. ej. otra instancia o
+   * una persona la finalizó antes) o su estancia aún no ha terminado.
+   */
+  async finalizarAutomaticamente(id: number): Promise<boolean> {
+    // Contexto propio: sin actor aunque se llame desde una petición.
+    return conContexto({}, () =>
+      this.dataSource.transaction(async (manager) => {
+        const reserva = await manager.findOne(Reservacione, {
+          where: { id },
+          ...this.bloqueo(manager),
+        });
+        if (
+          !reserva ||
+          reserva.estado !== 'A' ||
+          toDia(reserva.fechaFin) > hoy()
+        ) {
+          return false;
+        }
+        await this.aplicarEstado(manager, reserva, ['A'], 'F', 'finalizar', {
+          motivoHistorial: MOTIVO_FINALIZACION_AUTOMATICA,
+        });
+        return true;
+      }),
+    );
+  }
+
   /** Borrado lógico: la reserva y su historial se conservan. */
   async remove(id: number): Promise<{ deleted: boolean }> {
     await this.dataSource.transaction(async (manager) => {
@@ -381,21 +429,53 @@ export class ReservacionesService {
     motivo?: string,
   ): Promise<Reservacione> {
     return this.dataSource.transaction(async (manager) => {
-      const reserva = await this.cargar(manager, id, false);
-      this.asegurarEstado(reserva, desde, accion);
-      if (hacia === 'C') this.asegurarNoTerminada(reserva);
-      if (hacia === 'F' && toDia(reserva.fechaInicio) > hoy()) {
-        throw new BadRequestException(
-          'No se puede finalizar una reserva cuya estancia aún no ha empezado',
-        );
-      }
-      reserva.estado = hacia;
-      reserva.motivoEstado = motivo ?? null;
-      await conMotivo(motivo ?? `Reserva: ${accion}`, () =>
-        manager.save(reserva),
-      );
+      const reserva = await this.cargar(manager, id, false, false, true);
+      await this.aplicarEstado(manager, reserva, desde, hacia, accion, {
+        motivo,
+      });
       return this.findOne(id, manager);
     });
+  }
+
+  /**
+   * Valida y guarda un cambio de estado. `motivo` se guarda en la reserva y en
+   * el historial; `motivoHistorial` solo en el historial (por defecto
+   * `motivo` o «Reserva: <acción>»).
+   */
+  private async aplicarEstado(
+    manager: EntityManager,
+    reserva: Reservacione,
+    desde: EstadoReserva[],
+    hacia: EstadoReserva,
+    accion: string,
+    { motivo, motivoHistorial }: { motivo?: string; motivoHistorial?: string },
+  ): Promise<void> {
+    this.asegurarEstado(reserva, desde, accion);
+    if (hacia === 'C') this.asegurarNoTerminada(reserva);
+    if (hacia === 'F' && toDia(reserva.fechaInicio) > hoy()) {
+      throw new BadRequestException(
+        'No se puede finalizar una reserva cuya estancia aún no ha empezado',
+      );
+    }
+    reserva.estado = hacia;
+    reserva.motivoEstado = motivo ?? null;
+    await conMotivo(motivoHistorial ?? motivo ?? `Reserva: ${accion}`, () =>
+      manager.save(reserva),
+    );
+  }
+
+  /**
+   * En PostgreSQL bloquea la fila hasta el final de la transacción (SELECT …
+   * FOR UPDATE): si dos peticiones o instancias cambian el estado a la vez, la
+   * segunda espera y ve el estado ya cambiado. SQLite no lo admite, pero ya
+   * serializa las escrituras.
+   */
+  private bloqueo(manager: EntityManager): {
+    lock?: { mode: 'pessimistic_write' };
+  } {
+    return manager.connection.options.type === 'postgres'
+      ? { lock: { mode: 'pessimistic_write' } }
+      : {};
   }
 
   private async cargar(
@@ -403,11 +483,13 @@ export class ReservacionesService {
     id: number,
     conLineas = true,
     conEliminadas = false,
+    bloquear = false,
   ): Promise<Reservacione> {
     const reserva = await manager.findOne(Reservacione, {
       where: { id },
       relations: conLineas ? { habitaciones: true, comidas: true } : {},
       withDeleted: conEliminadas,
+      ...(bloquear ? this.bloqueo(manager) : {}),
     });
     if (!reserva) {
       throw new NotFoundException(`No se encontró la reserva con id ${id}`);
