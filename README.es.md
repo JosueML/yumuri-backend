@@ -95,6 +95,7 @@ Se lee y valida al arrancar en `ConfiguracionCampamentoService` (`src/config/`).
 | `PUBLICO_SOLICITUDES_VENTANA_MINUTOS` | `60` | Ventana del límite anterior, en minutos |
 | `PUBLICO_CONSULTAS_LIMITE` | `60` | Consultas públicas (`GET /publico/...`) por IP y por endpoint dentro de la ventana |
 | `PUBLICO_CONSULTAS_VENTANA_MINUTOS` | `1` | Ventana del límite anterior, en minutos |
+| `FINALIZAR_RESERVAS_AUTOMATICO` | `true` | Finaliza solas las reservas aprobadas cuya estancia terminó (ver «Finalización automática»); `false` la desactiva |
 
 Modos de `RESERVAS_COINCIDENCIAS` (se aplican igual a reservas del personal, solicitudes públicas y cambios de fechas):
 
@@ -103,6 +104,23 @@ Modos de `RESERVAS_COINCIDENCIAS` (se aplican igual a reservas del personal, sol
 - `bloquear_todas`: se rechaza con `409` si coinciden con cualquier reserva pendiente, aprobada o finalizada (`P`/`A`/`F`).
 
 En todos los modos sigue activa la regla de que solo una reserva aprobada o finalizada ocupa cada fecha.
+
+### Finalización automática
+
+Al arrancar y después cada hora, las reservas aprobadas (`A`) cuya estancia terminó pasan a finalizadas (`F`)
+con la misma lógica que `POST /reservaciones/:id/finalizar`. Las fechas son el intervalo `[fechaInicio, fechaFin)`,
+así que una estancia **termina cuando hoy ≥ `fechaFin`** (el día de salida ya cuenta como terminada; «hoy» sale de
+`TZ`). No se tocan las pendientes, rechazadas, canceladas, finalizadas ni eliminadas, ni las aprobadas en curso o
+futuras.
+
+- Cada cambio queda en `historial_cambio` sin usuario (`actorId` y `actorEmail` vacíos, como la carga de datos de
+  demostración) y con el motivo `Finalización automática`, que la distingue de la manual (`Reserva: finalizar`).
+  No genera registro en `auditoria`, que solo guarda peticiones HTTP; el resumen de cada ejecución va al log.
+- Es segura con varias instancias o ejecuciones solapadas: cada reserva se finaliza en su propia transacción
+  comprobando de nuevo el estado (en PostgreSQL con la fila bloqueada), así que nunca se finaliza dos veces; si una
+  falla, se registra en el log y se sigue con las demás (se reintenta en la siguiente ejecución).
+- `FINALIZAR_RESERVAS_AUTOMATICO=false` la desactiva y las reservas se finalizan solo a mano. El intervalo es
+  `INTERVALO_FINALIZACION_MS` en `src/reservaciones/finalizacion-automatica.service.ts`.
 
 ## Autenticación y permisos
 
@@ -378,6 +396,7 @@ src/
 - **una sola reserva por fecha:** varias iglesias pueden solicitar (`P`) fechas que se cruzan, pero solo una reserva aprobada o finalizada (`A`/`F`) puede ocupar cada fecha. En PostgreSQL lo garantiza además una restricción de exclusión de la base de datos, aunque dos aprobaciones lleguen a la vez
 - al aprobar se indican qué solicitudes pendientes que se cruzan se rechazan; las demás quedan pendientes y bloqueadas hasta que la aprobada se cancele
 - el estado cambia solo con `aprobar`, `rechazar`, `cancelar` y `finalizar` (no con `PATCH`): `P→A|R|C`, `A→C|F`; `R`, `C` y `F` son finales
+- las aprobadas pasan solas a `F` cuando hoy ≥ `fechaFin` (ver «Finalización automática»; se desactiva con `FINALIZAR_RESERVAS_AUTOMATICO=false`)
 - con `RESERVAS_COINCIDENCIAS=bloquear_aprobadas` o `bloquear_todas`, las solicitudes y cambios de fechas que coinciden con otras reservas se rechazan con 409 (ver «Configuración general del campamento»)
 - sin límite de personas. Opcionalmente se puede fijar un máximo por reserva con `campamento.capacidadMaximaTotal` en `config.yaml`
 - no se pueden añadir comidas ni habitaciones inactivas

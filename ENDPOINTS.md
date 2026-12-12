@@ -568,6 +568,8 @@ Lista las reservas pendientes, aprobadas o finalizadas cuyas fechas se cruzan co
 | `POST /reservaciones/:id/cancelar` | `P`, `A` (no terminadas) | `C` | `{ "motivo": "..." }` |
 | `POST /reservaciones/:id/finalizar` | `A` (ya iniciada) | `F` | — |
 
+Además, salvo con `FINALIZAR_RESERVAS_AUTOMATICO=false`, la API finaliza sola (al arrancar y cada hora) las reservas aprobadas cuya estancia terminó (hoy ≥ `fechaFin`); en su historial aparecen sin usuario y con el motivo `Finalización automática`.
+
 **Solo una reserva aprobada por fecha.** Aprobar responde `409` si otra reserva aprobada o finalizada ocupa alguna de las fechas (el mensaje y `reservasOcupantes` indican cuál). Las solicitudes pendientes que se cruzan y vienen en `rechazarIds` pasan a `R` con el motivo; las demás quedan pendientes y bloqueadas (si la aprobada se cancela, se puede aprobar otra).
 
 Respuesta de aprobar:
