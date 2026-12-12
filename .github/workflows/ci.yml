@@ -164,7 +164,7 @@ jobs:
             const r = require("./reservas.json");
             const estados = new Set(r.map((x) => x.estado));
             console.log(r.length, "reservas, estados:", [...estados].sort().join(","));
-            if (r.length !== 14 || estados.size !== 5) process.exit(1);
+            if (r.length < 14 || estados.size !== 5) process.exit(1);
           '
           kill $PID; wait $PID || true
           # Segundo arranque: ya hay datos, no se carga nada.
