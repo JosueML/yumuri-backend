@@ -1,474 +1,226 @@
 # Yumuri Backend
 
-Backend del sistema de campamento para gestionar comidas, habitaciones y reservas. Esta API está construida con NestJS, TypeScript, TypeORM y soporte dual para SQLite en desarrollo y PostgreSQL en producción.
+[Español](README.es.md)
 
-## Descripción del proyecto
+REST API for the **Campamento Yumuri** reservation system. Churches book the camp for a range of dates, choose
+rooms and a meal plan, and the camp staff approve, reject, cancel or close those bookings. The web panel lives in
+[JosueML/yumuri-frontend](https://github.com/JosueML/yumuri-frontend).
 
-El sistema permite:
+Built with NestJS 11, TypeScript and TypeORM. It runs on SQLite for local development and on PostgreSQL in
+production.
 
-- Administrar el menú del campamento por tipo y número de item.
-- Gestionar habitaciones y disponibilidad.
-- Registrar reservas de grupos con validación de participantes y fechas.
-- Exponer documentación Swagger en entorno local.
-- Apoyar desarrollo local con SQLite y despliegue con PostgreSQL.
+## Features
 
-## Stack tecnológico
+- **Rooms and menu:** rooms with capacity and a nightly price; breakfast (`D`), lunch (`M`) and dinner (`C`)
+  dishes with a per-person price. Items in use are deactivated instead of deleted.
+- **Reservations:** church and contact details, dates, number of people (minimum 80), rooms and a day-by-day
+  meal plan. States: pending `P`, approved `A`, rejected `R`, cancelled `C`, finished `F`.
+- **One approved reservation per date:** several churches may request overlapping dates, but only one approved
+  booking can hold each day. On PostgreSQL an exclusion constraint enforces this even under concurrent approvals.
+- **Price traceability:** each reservation keeps the price an item had when it was added. When a price changes,
+  staff decide which open reservations take the new one; closed reservations never change.
+- **Audit trail:** every create, update and delete stores the before and after values, who made the change, when
+  and why. Deletes are soft.
+- **Users and roles:** JWT login with `admin`, `staff` and `viewer` roles, plus rate limiting.
+- **Public endpoints:** churches can check availability and send a booking request without an account, with
+  per-IP limits, a honeypot field and a pluggable CAPTCHA interface.
+- **Swagger** docs at `/docs` and a `/health` endpoint for Docker and load balancers.
 
-- Node.js + NestJS
-- TypeScript
-- TypeORM
-- SQLite (desarrollo)
-- PostgreSQL (producción)
-- Swagger / OpenAPI
-- Jest para pruebas
-- pnpm como gestor de paquetes
+## Requirements
 
-## Requisitos
-
-- Node.js 20+
+- Node.js 22
 - pnpm
-- Docker (si quieres levantar PostgreSQL localmente)
+- Docker (optional, only to run PostgreSQL locally)
 
-## Instalación
+## Getting started (local development)
 
 ```bash
-pnpm install
-cp .env.example .env
+git clone https://github.com/JosueML/yumuri-backend
 ```
 
-## Configuración de entorno
-
-La aplicación usa variables de entorno para distinguir el entorno y la base de datos.
-
-Ejemplo de `.env`:
-
-```env
-NODE_ENV=development
-DB_TYPE=better-sqlite3
-DB_HOST=localhost
-DB_PORT=5432
-DB_USERNAME=postgres
-DB_PASSWORD=postgres
-DB_NAME=campamento
-DB_FILE=./data/dev.sqlite
-DB_SSL=false
-JWT_SECRET=un-secreto-largo-y-aleatorio
-ADMIN_EMAIL=admin@campamento.local
-ADMIN_PASSWORD=una-clave-segura
+```bash
+cd yumuri-backend && pnpm install && cp .env.example .env
 ```
 
-Reglas:
+Edit `.env` and set at least:
 
-- `NODE_ENV=development`: usa SQLite
-- `NODE_ENV=production`: usa PostgreSQL
-- `DB_FILE`: ruta local del archivo SQLite
-- `DB_HOST`, `DB_PORT`, `DB_USERNAME`, `DB_PASSWORD`, `DB_NAME`: configuración de PostgreSQL
-- `DATABASE_URL`: alternativa a las anteriores con una sola URL (`postgresql://usuario:clave@host:5432/base`); si está definida tiene prioridad sobre ellas. Ver «Despliegue con una URL de conexión»
-- `DB_SSL`: `true` para conectar a PostgreSQL por SSL (también con `DATABASE_URL`)
-- `JWT_SECRET`: obligatorio; la app no arranca sin él
-- `ADMIN_EMAIL`, `ADMIN_PASSWORD` (mín. 8 caracteres), `ADMIN_NOMBRE`: crean el primer admin al arrancar si no hay usuarios
-- `TRUST_PROXY`: solo detrás de un proxy inverso (normalmente `1`), para que el límite de peticiones use la IP real
-- `CORS_ORIGINS`: orígenes permitidos separados por comas. Sin definir: cualquiera en desarrollo, ninguno en producción
-- `SWAGGER_ENABLED`: `/docs` activo por defecto en desarrollo y desactivado en producción
-- `DB_SYNCHRONIZE`: ajuste automático del esquema; por defecto `true` en desarrollo y `false` en producción
-- `DB_MIGRATIONS_RUN`: aplicar las migraciones pendientes al arrancar (solo PostgreSQL); por defecto activo cuando `DB_SYNCHRONIZE` está desactivado. No pueden estar activos los dos a la vez
+- `JWT_SECRET`: a long random string. The app refuses to start without it.
+- `ADMIN_EMAIL` and `ADMIN_PASSWORD` (8+ characters): the first admin is created on startup when there are no
+  users.
 
-### Configuración general del campamento
-
-Se lee y valida al arrancar en `ConfiguracionCampamentoService` (`src/config/`). Las variables de entorno tienen prioridad sobre `src/config/config.yaml`, que queda como valor por defecto. Si un valor no es válido, la app **no arranca** y el error explica qué valores se aceptan.
-
-| Variable | Por defecto | Qué hace |
-|---|---|---|
-| `CAMPAMENTO_NOMBRE` | `campamento.nombre` de `config.yaml` | Nombre del campamento (se muestra en `GET /publico/configuracion`) |
-| `CAMPAMENTO_DIRECCION` | `campamento.direccion` | Dirección de contacto |
-| `CAMPAMENTO_TELEFONO` | `campamento.telefono` | Teléfono de contacto |
-| `CAMPAMENTO_EMAIL` | `campamento.email` | Correo de contacto |
-| `RESERVAS_COINCIDENCIAS` | `permitir` | Qué hacer si una solicitud o un cambio de fechas coincide con otras reservas (ver abajo) |
-| `SOLICITUD_PUBLICA_HABILITADA` | `true` | Permite enviar solicitudes sin sesión (`POST /publico/solicitudes`); si es `false`, responde 403 |
-| `DISPONIBILIDAD_PUBLICA` | `true` | Permite consultar disponibilidad y calendario sin sesión; si es `false`, responden 403 |
-| `PRECIOS_PUBLICOS` | `true` | Muestra precios en el catálogo público y costos estimados en la respuesta de la solicitud |
-| `CAPTCHA_PROVEEDOR` | vacío (sin CAPTCHA) | Proveedor de CAPTCHA para la solicitud pública. Aún no hay ninguno implementado: ver `src/publico/captcha/README.md` |
-| `CAPTCHA_SECRETO` | — | Reservada para el secreto del proveedor de CAPTCHA cuando se integre uno |
-| `PUBLICO_SOLICITUDES_LIMITE` | `5` | Solicitudes públicas por IP dentro de la ventana |
-| `PUBLICO_SOLICITUDES_VENTANA_MINUTOS` | `60` | Ventana del límite anterior, en minutos |
-| `PUBLICO_CONSULTAS_LIMITE` | `60` | Consultas públicas (`GET /publico/...`) por IP y por endpoint dentro de la ventana |
-| `PUBLICO_CONSULTAS_VENTANA_MINUTOS` | `1` | Ventana del límite anterior, en minutos |
-
-Modos de `RESERVAS_COINCIDENCIAS` (se aplican igual a reservas del personal, solicitudes públicas y cambios de fechas):
-
-- `permitir`: se aceptan solicitudes aunque coincidan con otras (comportamiento histórico).
-- `bloquear_aprobadas`: se rechaza con `409` si las fechas coinciden con una reserva aprobada o finalizada (`A`/`F`).
-- `bloquear_todas`: se rechaza con `409` si coinciden con cualquier reserva pendiente, aprobada o finalizada (`P`/`A`/`F`).
-
-En todos los modos sigue activa la regla de que solo una reserva aprobada o finalizada ocupa cada fecha.
-
-## Autenticación y permisos
-
-Todas las rutas, salvo `/`, `GET /health`, `POST /auth/login` y las de `/publico`, requieren el header `Authorization: Bearer <token>`.
-El token se obtiene en `POST /auth/login` y caduca a las 8 horas. En Swagger usa el botón **Authorize**.
-
-| Acción | admin | staff | viewer |
-|---|:-:|:-:|:-:|
-| Consultar comidas, habitaciones y reservaciones | ✅ | ✅ | ✅ |
-| Crear y editar reservaciones; aprobar, rechazar, cancelar y finalizar | ✅ | ✅ | ❌ |
-| Ver el historial de una reserva y las reservas afectadas por un precio | ✅ | ✅ | ❌ |
-| Eliminar reservaciones | ✅ | ❌ | ❌ |
-| Crear, editar y eliminar comidas y habitaciones | ✅ | ❌ | ❌ |
-| Ver la auditoría y el historial general (`/historial`) | ✅ | ❌ | ❌ |
-| Gestionar usuarios (`/usuarios`) | ✅ | ❌ | ❌ |
-| Ver su perfil y cambiar su contraseña (`/auth/me`) | ✅ | ✅ | ✅ |
-
-Protecciones: nadie puede eliminarse a sí mismo y siempre debe quedar al menos un admin.
-
-Para cambiar permisos usa `@Roles(...)` en el controlador. Una ruta nueva sin `@Roles()` queda solo para admin.
-
-Límites de peticiones por IP: 100 por minuto en general, 5 intentos de login por minuto y los de `/publico` (por defecto 5 solicitudes por hora y 60 consultas por minuto, configurables). Al superarlos responde `429`.
-
-### Endpoints públicos (sin sesión)
-
-Para que las iglesias soliciten el campamento desde la web sin cuenta. Nunca devuelven nombres de iglesias, contactos ni ids de otras reservas: solo días.
-
-- **Límite por IP** en solicitudes y consultas (variables `PUBLICO_*`).
-- **Campo trampa** `sitioWeb`: el formulario lo oculta y debe llegar vacío. Si llega relleno se responde como un éxito pero no se guarda nada, y se registra en el log.
-- **CAPTCHA preparado**: interfaz `VerificadorCaptcha` con una implementación nula por defecto, elegida por `CAPTCHA_PROVEEDOR`; el DTO acepta `captchaToken`. Cómo añadir Turnstile o reCAPTCHA: `src/publico/captcha/README.md`.
-- **Auditoría**: la reserva creada queda en el historial con el motivo «Solicitud pública» y la IP de origen (columna `ip` de `historial_cambio`). Detrás de un proxy define `TRUST_PROXY` para que la IP sea la real.
-
-## Ejecutar la aplicación
-
-### Desarrollo local
+Then start the API:
 
 ```bash
 pnpm run start:dev
 ```
 
-### Producción
+The API listens on `http://localhost:3000` and Swagger is at `http://localhost:3000/docs`. In development it uses
+SQLite: the database file (`./data/dev.sqlite` by default) is created on first start and is not tracked by git.
 
-```bash
-pnpm run build
-pnpm run start:prod
-```
-
-### Ruta de salud
-
-`GET /health` es pública y no cuenta para el límite de peticiones. Ejecuta `SELECT 1` contra la base de datos:
-responde `200 {"status":"ok","db":"ok"}` si contesta y `503 {"status":"error","db":"error"}` si no.
-La usan el `HEALTHCHECK` de Docker y los balanceadores.
-
-### Swagger
-
-La documentación Swagger queda disponible en:
-
-```text
-http://localhost:3000/docs
-```
-
-## Despliegue con Docker
-
-El `Dockerfile` es multi-etapa (`node:22-alpine`, pnpm vía corepack): compila con `pnpm run build` y la imagen final
-solo lleva las dependencias de producción, `dist/` y `config.yaml`. Corre como usuario `node` (no root), con
-`NODE_ENV=production`, expone el puerto 3000 y trae un `HEALTHCHECK` contra `/health`.
-
-```bash
-docker build -t yumuri-backend .
-```
-
-`docker-compose.prod.yml` es un ejemplo con la API y PostgreSQL 16 (volumen persistente, base de datos sin puerto
-publicado al exterior; la API espera a que Postgres esté sano). Las migraciones se aplican solas al arrancar.
-Crea un `.env` junto al compose (parte de `.env.example`) y levanta todo:
-
-```bash
-docker compose -f docker-compose.prod.yml up -d --build
-```
-
-Variables que necesita el compose (si falta una obligatoria, `docker compose` se detiene con un mensaje):
-
-| Variable | Obligatoria | Descripción |
-|---|:-:|---|
-| `DB_USERNAME`, `DB_PASSWORD`, `DB_NAME` | ✅ | Credenciales de PostgreSQL (se usan para crear la base y para conectar la API) |
-| `JWT_SECRET` | ✅ | Cadena larga y aleatoria para firmar los tokens |
-| `ADMIN_EMAIL`, `ADMIN_PASSWORD` | ✅ | Crean el primer administrador |
-| `CORS_ORIGINS` | ✅ | Orígenes del frontend, separados por comas |
-| `TZ` | | Zona horaria del servidor (por defecto `America/Havana`) |
-| `API_PORT` | | Puerto del host donde se publica la API (por defecto 3000) |
-| `ADMIN_NOMBRE`, `TRUST_PROXY`, `SWAGGER_ENABLED` | | Ver «Configuración de entorno» |
-
-> **`TZ` debe ser la zona horaria del campamento.** La API decide qué es «hoy» con la hora del servidor; con otra zona,
-> las reservas «de hoy» cambiarían de día a una hora equivocada.
-
-Con la imagen sola (sin compose) pasa las mismas variables con `-e` y apunta `DB_HOST` a tu PostgreSQL
-(o usa `DATABASE_URL`, ver la sección siguiente).
-
-## Despliegue con una URL de conexión (Dokploy y similares)
-
-Si la plataforma ya te da la base PostgreSQL, basta con **una sola variable**, `DATABASE_URL`, en lugar de
-`DB_HOST`, `DB_PORT`, `DB_USERNAME`, `DB_PASSWORD` y `DB_NAME`:
-
-```env
-NODE_ENV=production
-DATABASE_URL=postgresql://usuario:clave@host:5432/base
-JWT_SECRET=un-secreto-largo-y-aleatorio
-ADMIN_EMAIL=admin@campamento.local
-ADMIN_PASSWORD=una-clave-segura
-CORS_ORIGINS=https://app.campamento.com
-```
-
-- Con `NODE_ENV=production` y sin `DB_TYPE` se usa PostgreSQL; también vale `DB_TYPE=postgres` explícito.
-- `DATABASE_URL` tiene prioridad: si está definida, las `DB_HOST`/`DB_PORT`/`DB_USERNAME`/`DB_PASSWORD`/`DB_NAME`
-  se ignoran (no se mezclan con la URL). Sin `DATABASE_URL` todo funciona como antes.
-- Debe empezar por `postgres://` o `postgresql://`. Si no es válida, la app no arranca y explica el motivo
-  en el log, sin mostrar la URL (contiene la contraseña).
-- Si la contraseña tiene caracteres especiales (`@`, `:`, `/`, `#`…), deben ir codificados en la URL
-  (`@` → `%40`, por ejemplo). Las URL que genera Dokploy ya vienen bien formadas.
-- Para SSL añade `DB_SSL=true` (cifra la conexión sin verificar el certificado, igual que con las `DB_*`).
-  La URL interna de Dokploy no necesita SSL. Evita poner `?sslmode=...` en la URL: el driver `pg` lo aplicaría
-  por su cuenta y puede contradecir `DB_SSL`.
-- Los comandos de migración (`pnpm migration:*`) también leen `DATABASE_URL`.
-
-**En Dokploy:** abre la base PostgreSQL del proyecto, copia la **«Internal Connection URL»** y pégala como valor de
-`DATABASE_URL` en las variables de entorno (*Environment*) de la aplicación. La URL interna usa la red de Docker
-de Dokploy, así que la base no necesita puerto expuesto. Las migraciones se aplican solas al arrancar;
-comprueba que todo va bien con `GET /health` (`"db":"ok"`).
-
-## Datos de demostración
-
-Para probar la API (o el frontend) en un entorno vacío hay un conjunto de datos de ejemplo:
-
-- **8 habitaciones** (cabañas, albergues, dormitorio y habitaciones pequeñas), con y sin aire acondicionado y
-  precios por noche de 20 a 60 USD.
-- **Menú** de desayunos (`D`), almuerzos (`M`) y cenas (`C`) con precios por persona.
-- **Usuarios de ejemplo**, uno por rol distinto de admin: `recepcion@campamento.local` (`staff`) y
-  `consulta@campamento.local` (`viewer`). Su contraseña es la de `DATOS_DEMO_PASSWORD`; si no está definida
-  (o no tiene entre 8 y 72 caracteres) no se crean y se avisa en el log. Nunca hay contraseñas fijas en el código.
-- **14 reservas** de iglesias de la zona, con fechas calculadas respecto al día de la carga y todas con
-  habitaciones y plan de comidas:
-  - 3 finalizadas en el pasado y una aprobada en curso;
-  - aprobadas futuras; con la primera se cruzan dos pendientes que también se cruzan entre sí
-    (para probar la aprobación con conflictos);
-  - una pendiente sin conflictos, dos rechazadas (una al aprobar otra reserva) y dos canceladas
-    (una pendiente y una aprobada), todas con `motivoEstado`.
-- **Un cambio de precio**: la «Cabaña Los Mangos» sube de 35 a 40 USD; las reservas pendientes que la usan
-  toman el precio nuevo y las aprobadas mantienen el anterior (se ve en su historial de precios).
-
-Todo se crea con los mismos servicios que usa la API, así que respeta las validaciones (incluida la
-restricción de una sola reserva aprobada por fecha) y deja historial. Las reservas pasadas se crean «el día
-de su entrada» para pasar las mismas reglas que habrían tenido entonces.
-
-**Solo se carga si la base no tiene ninguna habitación, comida ni reserva** (contando las eliminadas). Si ya
-hay datos no hace nada y lo dice en el log, así que es seguro repetirlo.
-
-### Al arrancar (sin terminal, p. ej. en Dokploy)
-
-Añade en las variables de entorno de la aplicación y vuelve a desplegar:
-
-```env
-DATOS_DEMO=true
-DATOS_DEMO_PASSWORD=una-clave-de-prueba
-```
-
-En el log verás `Datos de demostración cargados: ...` (o `no cargados: la base ya tiene datos`). Si la carga
-falla, la API arranca igualmente y el error queda en el log. Por defecto `DATOS_DEMO` es `false`, también en
-producción: solo se activa con la variable explícita. Cuando ya no la necesites puedes quitarla.
-
-Con `RESERVAS_COINCIDENCIAS=bloquear_todas` las solicitudes que se cruzan no se pueden crear: se omiten
-(avisando en el log) y se carga el resto.
-
-### Desde la línea de comandos
-
-```bash
-pnpm datos:demo
-```
-
-Usa la misma configuración que la app (`.env`, `DATABASE_URL` o `DB_*`) y prepara el esquema igual que al arrancar
-(migraciones o synchronize). En el contenedor de producción (solo con el build): `pnpm datos:demo:prod`
-(o `node dist/datos-demo/cli`).
-
-## Base de datos
-
-### SQLite (desarrollo)
-
-Se usa por defecto en local para velocidad y simplicidad. El archivo se crea solo al arrancar la aplicación en desarrollo, en la ruta indicada por `DB_FILE` (por defecto):
-
-```text
-./data/dev.sqlite
-```
-
-Este archivo no forma parte del repositorio (está en `.gitignore`), así que no hace falta versionarlo ni descargarlo: basta con arrancar la app.
-
-### PostgreSQL (producción)
-
-Para levantar PostgreSQL con Docker:
+To develop against PostgreSQL instead, start the bundled container (database `campamento`, user and password
+`postgres`) and set `DB_TYPE=postgres` plus the `DB_*` variables in `.env`:
 
 ```bash
 docker compose up -d
 ```
 
-Esto crea la base de datos `campamento` con usuario `postgres` y contraseña `postgres`.
+## Configuration
 
-### Migraciones
+All settings come from environment variables (`.env` in development). `.env.example` lists every one with comments.
 
-En producción el esquema se gestiona con migraciones de TypeORM (`src/migrations/`), no con `synchronize`.
-Al arrancar con `NODE_ENV=production` y `DB_TYPE=postgres`, la app aplica sola las migraciones pendientes,
-así que una base de datos nueva queda lista sin pasos manuales. Las migraciones son SQL de PostgreSQL:
-en desarrollo con SQLite se sigue usando `synchronize`.
+### Runtime and database
 
-Los comandos usan la conexión `DATABASE_URL` o, si no está, las `DB_*` del `.env` (las variables del entorno tienen prioridad):
-
-| Comando | Qué hace |
+| Variable | Description |
 |---|---|
-| `pnpm migration:generate src/migrations/NombreDelCambio` | Genera una migración comparando las entidades con la base de datos |
-| `pnpm migration:create src/migrations/NombreDelCambio` | Crea una migración vacía para escribirla a mano |
-| `pnpm migration:run` | Aplica las migraciones pendientes |
-| `pnpm migration:revert` | Deshace la última migración aplicada |
-| `pnpm migration:show` | Lista las migraciones y cuáles están aplicadas |
-| `pnpm migration:run:prod` | Igual que `migration:run`, pero con el código compilado de `dist/` (tras `pnpm run build`) |
+| `NODE_ENV` | `development` uses SQLite; `production` uses PostgreSQL |
+| `DB_TYPE` | `sqlite` or `postgres`. Overrides the choice made by `NODE_ENV` |
+| `DB_FILE` | SQLite file path (default `./data/dev.sqlite`) |
+| `DATABASE_URL` | PostgreSQL connection URL, `postgresql://user:password@host:5432/db`. Takes precedence over the `DB_*` variables below |
+| `DB_HOST`, `DB_PORT`, `DB_USERNAME`, `DB_PASSWORD`, `DB_NAME` | PostgreSQL connection, when `DATABASE_URL` is not set |
+| `DB_SSL` | `true` to connect to PostgreSQL over SSL |
+| `DB_SYNCHRONIZE` | Automatic schema sync. Defaults to `true` in development and `false` in production |
+| `DB_MIGRATIONS_RUN` | Apply pending migrations on startup (PostgreSQL only). On by default when `DB_SYNCHRONIZE` is off |
+| `PORT` | HTTP port (default `3000`) |
+| `TZ` | Server time zone. **Must be the camp's time zone** (for example `America/Havana`): the API uses it to decide what "today" is |
 
-Flujo al cambiar una entidad:
+### Security
 
-1. Modifica la entidad en `src/**/entities`.
-2. Con un Postgres que tenga aplicadas todas las migraciones anteriores, ejecuta
-   `pnpm migration:generate src/migrations/NombreDelCambio`.
-3. Revisa el SQL generado y haz commit junto con el cambio de la entidad.
+| Variable | Description |
+|---|---|
+| `JWT_SECRET` | Required. Secret used to sign tokens (they expire after 8 hours) |
+| `ADMIN_EMAIL`, `ADMIN_PASSWORD`, `ADMIN_NOMBRE` | First admin, created on startup when there are no users |
+| `CORS_ORIGINS` | Comma-separated allowed origins. Unset: any origin in development, none in production |
+| `TRUST_PROXY` | Set to `1` behind a reverse proxy so rate limits use the real client IP |
+| `SWAGGER_ENABLED` | `/docs` is on by default in development and off in production |
 
-Si una base de datos de producción se creó antes con `synchronize`, ya tiene las tablas:
-marca la migración inicial como aplicada en vez de ejecutarla (o recrea la base de datos).
+### Camp settings
 
-## Estructura principal
+These override the defaults in `src/config/config.yaml`. Invalid values stop the app on startup with a message
+listing the accepted values.
+
+| Variable | Default | Description |
+|---|---|---|
+| `CAMPAMENTO_NOMBRE`, `CAMPAMENTO_DIRECCION`, `CAMPAMENTO_TELEFONO`, `CAMPAMENTO_EMAIL` | from `config.yaml` | Camp name and contact details, shown on the public pages |
+| `RESERVAS_COINCIDENCIAS` | `permitir` | What to do when a request overlaps other bookings: `permitir` (accept), `bloquear_aprobadas` (409 if it overlaps an approved or finished one) or `bloquear_todas` (409 if it overlaps any pending, approved or finished one) |
+| `SOLICITUD_PUBLICA_HABILITADA` | `true` | Allow booking requests without an account |
+| `DISPONIBILIDAD_PUBLICA` | `true` | Allow checking availability without an account |
+| `PRECIOS_PUBLICOS` | `true` | Show prices in the public catalog |
+| `CAPTCHA_PROVEEDOR`, `CAPTCHA_SECRETO` | empty | Reserved for a CAPTCHA provider. None is implemented yet; see `src/publico/captcha/README.md` |
+| `PUBLICO_SOLICITUDES_LIMITE`, `PUBLICO_SOLICITUDES_VENTANA_MINUTOS` | `5`, `60` | Public requests allowed per IP per window |
+| `PUBLICO_CONSULTAS_LIMITE`, `PUBLICO_CONSULTAS_VENTANA_MINUTOS` | `60`, `1` | Public queries allowed per IP and endpoint per window |
+
+## Deployment
+
+### Docker
+
+The multi-stage `Dockerfile` (`node:22-alpine`) builds the app and ships only production dependencies, runs as
+the non-root `node` user, exposes port 3000 and includes a `HEALTHCHECK` against `/health`.
+
+```bash
+docker build -t yumuri-backend .
+```
+
+`docker-compose.prod.yml` runs the API with PostgreSQL 16 (persistent volume, database not exposed). Create a
+`.env` next to it with `DB_USERNAME`, `DB_PASSWORD`, `DB_NAME`, `JWT_SECRET`, `ADMIN_EMAIL`, `ADMIN_PASSWORD`
+and `CORS_ORIGINS`, then:
+
+```bash
+docker compose -f docker-compose.prod.yml up -d --build
+```
+
+Migrations run automatically on startup, so a new database needs no manual steps.
+
+### Platforms that provide the database (Dokploy and similar)
+
+Build from the `Dockerfile` and set these variables:
+
+```env
+NODE_ENV=production
+TZ=America/Havana
+DATABASE_URL=postgresql://user:password@host:5432/db
+JWT_SECRET=a-long-random-string
+ADMIN_EMAIL=admin@example.com
+ADMIN_PASSWORD=a-strong-password
+CORS_ORIGINS=https://your-frontend.example.com
+TRUST_PROXY=1
+```
+
+In Dokploy, copy the PostgreSQL service's **Internal Connection URL** into `DATABASE_URL`. Special characters in
+the password must be URL-encoded (`@` → `%40`). Check that the deployment works with `GET /health`, which
+returns `{"status":"ok","db":"ok"}`.
+
+## Database migrations
+
+Production uses TypeORM migrations (`src/migrations/`), which are PostgreSQL SQL. SQLite in development uses
+`synchronize`. The commands read `DATABASE_URL` or the `DB_*` variables.
+
+| Command | Description |
+|---|---|
+| `pnpm migration:generate src/migrations/Name` | Generate a migration from entity changes |
+| `pnpm migration:create src/migrations/Name` | Create an empty migration |
+| `pnpm migration:run` | Apply pending migrations |
+| `pnpm migration:revert` | Revert the last migration |
+| `pnpm migration:show` | List migrations and their status |
+| `pnpm migration:run:prod` | Same as `migration:run`, using the compiled code in `dist/` |
+
+## Demo data
+
+To try the system on an empty database, `pnpm datos:demo` (or `DATOS_DEMO=true` on startup) loads sample rooms,
+meals, users and reservations. It only runs when the database has no rooms, meals or reservations. Example users
+get the password from `DATOS_DEMO_PASSWORD`; there are no hard-coded passwords.
+
+## Roles
+
+All routes except `/`, `GET /health`, `POST /auth/login` and `/publico/*` require `Authorization: Bearer <token>`.
+
+| Action | admin | staff | viewer |
+|---|:-:|:-:|:-:|
+| View meals, rooms and reservations | ✅ | ✅ | ✅ |
+| Create and edit reservations; approve, reject, cancel and finish them | ✅ | ✅ | ❌ |
+| View a reservation's history and the reservations affected by a price change | ✅ | ✅ | ❌ |
+| Delete reservations | ✅ | ❌ | ❌ |
+| Manage meals, rooms and users; view the global audit log | ✅ | ❌ | ❌ |
+| View own profile and change own password | ✅ | ✅ | ✅ |
+
+Rate limits per IP: 100 requests per minute, 5 login attempts per minute, plus the public limits above. Exceeding
+them returns `429`.
+
+## API
+
+The full endpoint reference (in Spanish) is in [ENDPOINTS.md](ENDPOINTS.md), and the interactive version in
+Swagger at `/docs`. Main groups: `/auth`, `/usuarios`, `/comidas`, `/habitaciones`, `/reservaciones`,
+`/historial` and `/publico`.
+
+## Development commands
+
+| Command | Description |
+|---|---|
+| `pnpm run start:dev` | Start in watch mode |
+| `pnpm run build` / `pnpm run start:prod` | Build and run the compiled app |
+| `pnpm exec jest --runInBand` | Unit and integration tests |
+| `pnpm run test:e2e` | End-to-end tests |
+| `pnpm exec eslint .` | Lint |
+| `pnpm exec tsc --noEmit` | Type check |
+
+## Project structure
 
 ```text
 src/
-  app.module.ts
-  main.ts
-  config/
-  comidas/
-  habitaciones/
-  reservaciones/
-  test/
+  auth/           login, JWT and roles
+  usuarios/       user management
+  comidas/        meals (menu)
+  habitaciones/   rooms
+  reservaciones/  reservations, states and price decisions
+  publico/        public endpoints for churches
+  historial/      change history (before/after values)
+  auditoria/      request audit log
+  config/         camp settings (config.yaml + environment)
+  database/       TypeORM data source and connection options
+  migrations/     PostgreSQL migrations
+  datos-demo/     demo data
+  health/         /health endpoint
 ```
 
-### Módulos principales
+## License
 
-- `comidas`: menú del campamento
-- `habitaciones`: gestión de habitaciones
-- `reservaciones`: reservas del campamento
-- `datos-demo`: datos de demostración (`DATOS_DEMO=true` o `pnpm datos:demo`)
-
-## Validaciones de negocio
-
-### Comidas
-- `tipoMenu` debe ser `D`, `M` o `C`; `numeroItem` lo asigna el sistema y nunca se reutiliza
-- `nombre` obligatorio; `precioActual` no negativo, máximo 2 decimales (se guarda como `decimal(10,2)`)
-- la base de datos impide duplicar `tipoMenu + numeroItem`
-- no se puede eliminar ni cambiar de tipo una comida que está en reservas abiertas: se desactiva con `activo: false`
-
-### Habitaciones
-- `nombre` obligatorio; `capacidadMax` entero mayor que 0; `precioActual` no negativo, máximo 2 decimales
-- no se puede eliminar una habitación que está en reservas abiertas: se desactiva con `activo: false`
-
-### Reservaciones
-- `nombreIglesia`, `nombreContacto` y `telefonoContacto` obligatorios; `cantPersonas` mínimo 80
-- `fechaFin` posterior a `fechaInicio`; no se reservan fechas pasadas; fechas como intervalo `[inicio, fin)`
-- **una sola reserva por fecha:** varias iglesias pueden solicitar (`P`) fechas que se cruzan, pero solo una reserva aprobada o finalizada (`A`/`F`) puede ocupar cada fecha. En PostgreSQL lo garantiza además una restricción de exclusión de la base de datos, aunque dos aprobaciones lleguen a la vez
-- al aprobar se indican qué solicitudes pendientes que se cruzan se rechazan; las demás quedan pendientes y bloqueadas hasta que la aprobada se cancele
-- el estado cambia solo con `aprobar`, `rechazar`, `cancelar` y `finalizar` (no con `PATCH`): `P→A|R|C`, `A→C|F`; `R`, `C` y `F` son finales
-- con `RESERVAS_COINCIDENCIAS=bloquear_aprobadas` o `bloquear_todas`, las solicitudes y cambios de fechas que coinciden con otras reservas se rechazan con 409 (ver «Configuración general del campamento»)
-- sin límite de personas. Opcionalmente se puede fijar un máximo por reserva con `campamento.capacidadMaximaTotal` en `config.yaml`
-- no se pueden añadir comidas ni habitaciones inactivas
-
-### Precios y trazabilidad
-- cada habitación y comida de una reserva guarda el precio y las condiciones que tenía al añadirse (nombre, capacidad, menú…)
-- costo: habitación = precio por noche × noches; comida = precio por persona × personas, cada vez que se sirve en el plan
-- **reservas cerradas** (ya terminaron, o están rechazadas o canceladas): sus precios y datos no cambian nunca
-- **reservas abiertas** (pendientes o aprobadas que no han terminado): al cambiar el precio de una habitación o comida que usan, el `PATCH` exige decidir para cada una si toma el precio nuevo o mantiene el anterior (`decisionesPrecio` y/o `aplicarPrecioATodas`); si falta alguna decisión responde 409 con la lista y no guarda nada
-- cada alta, cambio y baja de reservas, habitaciones, comidas y usuarios queda en `historial_cambio` con los valores antes y después, quién lo hizo, cuándo y por qué
-- los borrados son lógicos: lo eliminado deja de mostrarse, pero se conserva con su historial
-
-## Endpoints
-
-La documentación detallada de endpoints está en [ENDPOINTS.md](ENDPOINTS.md).
-
-Resumen rápido:
-
-### Autenticación
-- `POST /auth/login`
-- `GET /auth/me`
-- `PATCH /auth/me/password`
-
-### Usuarios (solo admin)
-- `GET /usuarios`
-- `GET /usuarios/:id`
-- `POST /usuarios`
-- `PATCH /usuarios/:id`
-- `DELETE /usuarios/:id`
-
-### Comidas
-- `GET /comidas`
-- `GET /comidas/:id`
-- `GET /comidas/:id/reservas-afectadas?precio=`
-- `GET /comidas/:id/historial-precios`
-- `POST /comidas`
-- `PATCH /comidas/:id`
-- `DELETE /comidas/:id`
-
-### Habitaciones
-- `GET /habitaciones`
-- `GET /habitaciones/:id`
-- `GET /habitaciones/:id/reservas-afectadas?precio=`
-- `GET /habitaciones/:id/historial-precios`
-- `POST /habitaciones`
-- `PATCH /habitaciones/:id`
-- `DELETE /habitaciones/:id`
-
-### Reservaciones
-- `GET /reservaciones`
-- `GET /reservaciones/:id`
-- `GET /reservaciones/:id/conflictos`
-- `GET /reservaciones/:id/historial`
-- `POST /reservaciones`
-- `PATCH /reservaciones/:id`
-- `POST /reservaciones/:id/aprobar`
-- `POST /reservaciones/:id/rechazar`
-- `POST /reservaciones/:id/cancelar`
-- `POST /reservaciones/:id/finalizar`
-- `DELETE /reservaciones/:id`
-
-### Historial (solo admin)
-- `GET /historial?entidad=&entidadId=`
-
-### Públicos (sin sesión)
-- `GET /publico/configuracion`
-- `GET /publico/disponibilidad?fechaInicio=&fechaFin=`
-- `GET /publico/calendario?mes=YYYY-MM`
-- `GET /publico/catalogo`
-- `POST /publico/solicitudes`
-
-## Pruebas
-
-```bash
-pnpm exec jest --runInBand
-```
-
-También se incluye cobertura de validación de negocio y casos principales de CRUD.
-
-## Comandos útiles
-
-```bash
-pnpm install
-pnpm run start:dev
-pnpm run build
-pnpm exec jest --runInBand
-pnpm exec eslint .
-pnpm exec tsc --noEmit
-pnpm datos:demo
-```
-
-## Notas para frontend
-
-- Todos los IDs del backend llegan como números enteros.
-- Las fechas se manejan como strings ISO (`YYYY-MM-DD`).
-- El payload de creación y actualización debe seguir estrictamente los DTOs del Swagger.
-- Los errores de validación responden con 400 y mensajes explicativos.
-- Los errores de recurso no encontrado responden con 404.
-
-## Licencia
-
-Proyecto interno del campamento. Los términos de uso deben coordinarse con el equipo responsable del proyecto.
+[MIT](LICENSE) © JosueML
