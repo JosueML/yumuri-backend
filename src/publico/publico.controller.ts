@@ -10,6 +10,7 @@ import {
 import {
   ApiConflictResponse,
   ApiForbiddenResponse,
+  ApiOkResponse,
   ApiOperation,
   ApiTags,
   ApiTooManyRequestsResponse,
@@ -57,6 +58,32 @@ export class PublicoController {
   @Throttle(LIMITE_CONSULTAS)
   @ApiOperation({
     summary: 'Datos del campamento y qué funciones públicas están habilitadas',
+  })
+  @ApiOkResponse({
+    description:
+      'Configuración pública. `captcha` indica si el formulario debe mostrar el widget del proveedor con `clavePublica` y enviar `captchaToken`; el secreto nunca se devuelve.',
+    schema: {
+      type: 'object',
+      properties: {
+        captcha: {
+          type: 'object',
+          properties: {
+            activo: { type: 'boolean', example: true },
+            proveedor: {
+              type: 'string',
+              enum: ['turnstile', 'recaptcha', 'hcaptcha'],
+              nullable: true,
+              example: 'turnstile',
+            },
+            clavePublica: {
+              type: 'string',
+              nullable: true,
+              example: '0x4AAAAAAA-clave-publica-de-ejemplo',
+            },
+          },
+        },
+      },
+    },
   })
   configuracion() {
     return this.publicoService.configuracionPublica();

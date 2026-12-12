@@ -133,7 +133,7 @@ describe('App (e2e)', () => {
         solicitudPublicaHabilitada: true,
         disponibilidadPublica: true,
         coincidencias: { modo: 'permitir' },
-        captcha: { activo: false },
+        captcha: { activo: false, proveedor: null, clavePublica: null },
       });
     });
 

@@ -15,6 +15,7 @@ import {
   solicitud,
 } from '../testing/base-de-prueba';
 import {
+  crearVerificadorCaptcha,
   VerificadorCaptcha,
   VerificadorCaptchaNulo,
 } from './captcha/verificador-captcha';
@@ -127,7 +128,7 @@ describe('PublicoService (base de datos en memoria)', () => {
           modo: 'bloquear_todas',
           descripcion: expect.any(String) as string,
         },
-        captcha: { activo: false, proveedor: null },
+        captcha: { activo: false, proveedor: null, clavePublica: null },
         maxDiasConsulta: 366,
       });
     });
@@ -504,7 +505,10 @@ describe('PublicoService (base de datos en memoria)', () => {
 
     it('llama al verificador de CAPTCHA con el token y la IP, y rechaza si falla', async () => {
       const verificar = jest.fn().mockResolvedValue(false);
-      await preparar({}, { proveedor: 'prueba', activo: true, verificar });
+      await preparar(
+        {},
+        { proveedor: 'prueba', activo: true, clavePublica: 'clave', verificar },
+      );
       await expect(
         publico.solicitar(
           datos('2027-03-10', '2027-03-12', { captchaToken: 'tok' }),
@@ -523,7 +527,32 @@ describe('PublicoService (base de datos en memoria)', () => {
       expect(publico.configuracionPublica().captcha).toEqual({
         activo: true,
         proveedor: 'prueba',
+        clavePublica: 'clave',
       });
+    });
+
+    it('la configuración pública expone la clave pública y nunca el secreto', async () => {
+      const config = {
+        CAPTCHA_PROVEEDOR: 'turnstile',
+        CAPTCHA_SECRETO: 'secreto-que-no-debe-salir',
+        CAPTCHA_CLAVE_PUBLICA: 'clave-publica-del-widget',
+      };
+      await preparar(config);
+      const conCaptcha = new PublicoService(
+        db.dataSource,
+        db.reservaciones,
+        db.configuracion,
+        crearVerificadorCaptcha(db.configuracion.valores.captcha),
+      );
+      const respuesta = conCaptcha.configuracionPublica();
+      expect(respuesta.captcha).toEqual({
+        activo: true,
+        proveedor: 'turnstile',
+        clavePublica: 'clave-publica-del-widget',
+      });
+      expect(JSON.stringify(respuesta)).not.toContain(
+        'secreto-que-no-debe-salir',
+      );
     });
 
     it('el verificador nulo no exige token', async () => {
