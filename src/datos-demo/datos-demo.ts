@@ -189,14 +189,82 @@ export interface ReservaDemo {
 }
 
 /**
- * Reservas en todos los estados. En el calendario:
- * - tres finalizadas en el pasado y una aprobada en curso;
- * - aprobadas futuras; con la primera (`ebenezer`) se cruzan dos pendientes
- *   que también se cruzan entre sí (`fuente-vida` y `iglesia-dios`);
- * - una pendiente rechazada al aprobar `pinos-nuevos`, otra rechazada a mano
- *   y dos canceladas (una pendiente y una aprobada).
+ * Reservas en todos los estados, repartidas unos seis meses antes y después de
+ * hoy. En el calendario:
+ * - en el pasado: cinco finalizadas, una rechazada y una cancelada después de
+ *   aprobarse (la decisión se tomó antes de su entrada);
+ * - una aprobada en curso (empezó ayer y termina pasado mañana);
+ * - aprobadas futuras; con `ebenezer` se cruzan dos pendientes que también se
+ *   cruzan entre sí (`fuente-vida` e `iglesia-dios`);
+ * - una pendiente rechazada al aprobar `pinos-nuevos`, otra rechazada a mano,
+ *   dos canceladas (una pendiente y una aprobada) y pendientes sin conflicto.
+ *
+ * Nunca hay dos aprobadas o finalizadas que compartan noche.
  */
 export const RESERVAS_DEMO: ReservaDemo[] = [
+  {
+    clave: 'bolondron',
+    nombreIglesia: 'Iglesia Bautista Monte Sinaí de Bolondrón',
+    nombreContacto: 'Pastor Yusniel Torres',
+    telefonoContacto: '+53 5218 3364',
+    emailContacto: 'montesinai.bolondron@example.com',
+    inicio: -170,
+    fin: -166,
+    cantPersonas: 115,
+    habitaciones: [
+      'Albergue de Varones',
+      'Albergue de Hembras',
+      'Cabaña Los Mangos',
+      'Habitación Pastoral',
+    ],
+    observaciones: 'Retiro de líderes de la asociación',
+    estado: 'F',
+  },
+  {
+    clave: 'pentecostal-limonar',
+    nombreIglesia: 'Iglesia Pentecostal Monte de Sion de Limonar',
+    nombreContacto: 'Hermano Yordanis Pérez',
+    telefonoContacto: '+53 5390 1172',
+    inicio: -140,
+    fin: -137,
+    cantPersonas: 80,
+    habitaciones: ['Dormitorio El Valle', 'Cabaña El Yumurí'],
+    estado: 'R',
+    motivo: 'El grupo no confirmó la cantidad de personas a tiempo',
+  },
+  {
+    clave: 'cristo-rey',
+    nombreIglesia: 'Iglesia Evangélica Cristo Rey de Matanzas',
+    nombreContacto: 'Pastora Odalys Benítez',
+    telefonoContacto: '+53 5263 0458',
+    inicio: -120,
+    fin: -117,
+    cantPersonas: 90,
+    habitaciones: [
+      'Albergue de Varones',
+      'Albergue de Hembras',
+      'Habitación Ceiba',
+    ],
+    observaciones: 'Campamento de niños con sus maestros',
+    estado: 'F',
+  },
+  {
+    clave: 'los-arabos',
+    nombreIglesia: 'Iglesia Bautista Emanuel de Los Arabos',
+    nombreContacto: 'Pastor Rolando Quintana',
+    telefonoContacto: '+53 5427 8810',
+    inicio: -95,
+    fin: -92,
+    cantPersonas: 85,
+    habitaciones: [
+      'Albergue de Varones',
+      'Albergue de Hembras',
+      'Cabaña Las Palmas',
+    ],
+    estado: 'C',
+    aprobadaAntes: true,
+    motivo: 'Suspendido por el paso de una tormenta tropical',
+  },
   {
     clave: 'getsemani',
     nombreIglesia: 'Iglesia Bautista Getsemaní de Matanzas',
@@ -433,6 +501,59 @@ export const RESERVAS_DEMO: ReservaDemo[] = [
     estado: 'C',
     aprobadaAntes: true,
     motivo: 'La iglesia pospuso el retiro por falta de transporte',
+  },
+  {
+    clave: 'getsemani-varadero',
+    nombreIglesia: 'Iglesia Metodista Getsemaní de Varadero',
+    nombreContacto: 'Pastor Henry Almeida',
+    telefonoContacto: '+53 5301 9925',
+    emailContacto: 'getsemani.varadero@example.com',
+    inicio: 105,
+    fin: 109,
+    cantPersonas: 120,
+    habitaciones: [
+      'Albergue de Varones',
+      'Albergue de Hembras',
+      'Dormitorio El Valle',
+      'Habitación Pastoral',
+    ],
+    observaciones: 'Congreso de jóvenes metodistas de la provincia',
+    estado: 'A',
+  },
+  {
+    clave: 'calimete',
+    nombreIglesia: 'Iglesia de Dios de la Profecía de Calimete',
+    nombreContacto: 'Hermana Yudith Cabrera',
+    telefonoContacto: '+53 5285 4471',
+    inicio: 130,
+    fin: 133,
+    cantPersonas: 80,
+    habitaciones: [
+      'Dormitorio El Valle',
+      'Cabaña El Yumurí',
+      'Habitación Ceiba',
+    ],
+    observaciones: 'Encuentro de mujeres; preguntan si hay cocina disponible',
+    estado: 'P',
+  },
+  {
+    clave: 'aniversario-matanzas',
+    nombreIglesia: 'Primera Iglesia Bautista de Matanzas',
+    nombreContacto: 'Pastor Ariel Domínguez',
+    telefonoContacto: '+53 5244 6603',
+    emailContacto: 'primerabautista.matanzas@example.com',
+    inicio: 165,
+    fin: 169,
+    cantPersonas: 140,
+    habitaciones: [
+      'Albergue de Varones',
+      'Albergue de Hembras',
+      'Dormitorio El Valle',
+      'Cabaña Los Mangos',
+      'Habitación Pastoral',
+    ],
+    observaciones: 'Retiro por el aniversario de la iglesia',
+    estado: 'A',
   },
 ];
 

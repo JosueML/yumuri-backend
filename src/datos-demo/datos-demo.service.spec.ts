@@ -1,7 +1,8 @@
+import { Logger } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import { User } from '../auth/entities/user.entity';
 import { Comida } from '../comidas/entities/comida.entity';
-import { seSolapan, toDia } from '../common/fechas';
+import { seSolapan, sumarDias, toDia } from '../common/fechas';
 import { Habitacione } from '../habitaciones/entities/habitacione.entity';
 import { HistorialCambio } from '../historial/historial-cambio.entity';
 import { ReservaComida } from '../reservaciones/entities/reserva-comida.entity';
@@ -23,6 +24,9 @@ import {
 import { DatosDemoService } from './datos-demo.service';
 
 const HOY = '2027-03-10';
+
+/** Reservas por estado al terminar la carga. */
+const ESTADOS_FINALES = { P: 4, A: 6, R: 3, C: 3, F: 5 };
 
 function servicio(db: BaseDePrueba, env: Record<string, string> = {}) {
   const valores = new Map(Object.entries(env));
@@ -74,7 +78,7 @@ describe('Datos de demostración (base de datos en memoria)', () => {
         habitaciones: HABITACIONES_DEMO.length,
         comidas: COMIDAS_DEMO.length,
         usuarios: USUARIOS_DEMO.length,
-        reservaciones: { P: 3, A: 4, R: 2, C: 2, F: 3 },
+        reservaciones: ESTADOS_FINALES,
         omitidas: [],
       });
 
@@ -136,6 +140,54 @@ describe('Datos de demostración (base de datos en memoria)', () => {
       );
     });
 
+    it('calcula las fechas respecto a hoy y las reparte meses antes y después', async () => {
+      await servicio(db).cargar();
+      const reservas = await db.reservaciones.findAll();
+      const porIglesia = new Map(reservas.map((r) => [r.nombreIglesia, r]));
+      for (const datos of RESERVAS_DEMO) {
+        const reserva = porIglesia.get(datos.nombreIglesia)!;
+        expect(toDia(reserva.fechaInicio)).toBe(sumarDias(HOY, datos.inicio));
+        expect(toDia(reserva.fechaFin)).toBe(sumarDias(HOY, datos.fin));
+        expect(reserva.estado).toBe(datos.estado);
+      }
+
+      const inicios = reservas.map((r) => toDia(r.fechaInicio)).sort();
+      const fines = reservas.map((r) => toDia(r.fechaFin)).sort();
+      expect(inicios[0] <= sumarDias(HOY, -150)).toBe(true);
+      expect(fines[fines.length - 1] >= sumarDias(HOY, 150)).toBe(true);
+
+      // Todo lo que ya terminó está cerrado: las aprobadas pasadas ya son F,
+      // sin depender de una finalización automática.
+      const pasadas = reservas.filter((r) => toDia(r.fechaFin) < HOY);
+      expect(new Set(pasadas.map((r) => r.estado))).toEqual(
+        new Set(['F', 'R', 'C']),
+      );
+      expect(pasadas.filter((r) => r.estado === 'F')).toHaveLength(
+        ESTADOS_FINALES.F,
+      );
+
+      // Una aprobada en curso.
+      const enCurso = reservas.filter(
+        (r) => toDia(r.fechaInicio) <= HOY && HOY < toDia(r.fechaFin),
+      );
+      expect(enCurso.map((r) => r.estado)).toEqual(['A']);
+
+      // Aprobadas y pendientes en el futuro.
+      const futuras = reservas.filter((r) => toDia(r.fechaInicio) > HOY);
+      expect(futuras.some((r) => r.estado === 'A')).toBe(true);
+      expect(futuras.some((r) => r.estado === 'P')).toBe(true);
+    });
+
+    it('cada reserva deja historial de su creación y de sus cambios de estado', async () => {
+      await servicio(db).cargar();
+      for (const reserva of await db.reservaciones.findAll()) {
+        const historial = await db.reservaciones.historial(reserva.id);
+        expect(historial.length).toBeGreaterThan(
+          reserva.estado === 'P' ? 0 : 1,
+        );
+      }
+    });
+
     it('deja un cambio de precio con su decisión en las reservas abiertas', async () => {
       await servicio(db).cargar();
       const habitacion = await db.dataSource
@@ -169,11 +221,34 @@ describe('Datos de demostración (base de datos en memoria)', () => {
       expect(await conteos(db)).toEqual(antes);
     });
 
-    it('sin DATOS_DEMO_PASSWORD no crea usuarios', async () => {
+    it('sin DATOS_DEMO_PASSWORD carga todo menos los usuarios y lo avisa', async () => {
+      const aviso = jest.spyOn(Logger.prototype, 'warn');
       const resumen = await servicio(db).cargar();
-      expect(resumen?.usuarios).toBe(0);
+      expect(resumen).toEqual({
+        habitaciones: HABITACIONES_DEMO.length,
+        comidas: COMIDAS_DEMO.length,
+        usuarios: 0,
+        reservaciones: ESTADOS_FINALES,
+        omitidas: [],
+      });
       expect(await db.dataSource.getRepository(User).count()).toBe(0);
-      expect(resumen?.reservaciones.P).toBeGreaterThan(0);
+      expect(aviso).toHaveBeenCalledWith(
+        expect.stringContaining('DATOS_DEMO_PASSWORD no está definida'),
+      );
+      aviso.mockRestore();
+    });
+
+    it('con otro día de carga las fechas se mueven con él', async () => {
+      const otroHoy = '2027-08-01';
+      fijarHoy(otroHoy);
+      await servicio(db).cargar();
+      const reservas = await db.reservaciones.findAll();
+      expect(reservas.map((r) => toDia(r.fechaInicio)).sort()).toEqual(
+        RESERVAS_DEMO.map((d) => sumarDias(otroHoy, d.inicio)).sort(),
+      );
+      expect(reservas.filter((r) => r.estado === 'F')).toHaveLength(
+        ESTADOS_FINALES.F,
+      );
     });
 
     it('con una DATOS_DEMO_PASSWORD demasiado corta no crea usuarios', async () => {
@@ -226,7 +301,7 @@ describe('Datos de demostración (base de datos en memoria)', () => {
       RESERVAS_COINCIDENCIAS: 'bloquear_aprobadas',
     });
     const resumen = await servicio(db).cargar();
-    expect(resumen?.reservaciones).toEqual({ P: 3, A: 4, R: 2, C: 2, F: 3 });
+    expect(resumen?.reservaciones).toEqual(ESTADOS_FINALES);
     expect(resumen?.omitidas).toEqual([]);
   });
 
@@ -234,7 +309,7 @@ describe('Datos de demostración (base de datos en memoria)', () => {
     db = await crearBaseDePrueba({ RESERVAS_COINCIDENCIAS: 'bloquear_todas' });
     const resumen = await servicio(db).cargar();
     expect(resumen?.omitidas.length).toBeGreaterThan(0);
-    expect(resumen?.reservaciones.F).toBe(3);
-    expect(resumen?.reservaciones.A).toBe(4);
+    expect(resumen?.reservaciones.F).toBe(ESTADOS_FINALES.F);
+    expect(resumen?.reservaciones.A).toBe(ESTADOS_FINALES.A);
   });
 });

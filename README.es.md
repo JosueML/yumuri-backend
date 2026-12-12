@@ -241,19 +241,26 @@ Para probar la API (o el frontend) en un entorno vacío hay un conjunto de datos
 - **Usuarios de ejemplo**, uno por rol distinto de admin: `recepcion@campamento.local` (`staff`) y
   `consulta@campamento.local` (`viewer`). Su contraseña es la de `DATOS_DEMO_PASSWORD`; si no está definida
   (o no tiene entre 8 y 72 caracteres) no se crean y se avisa en el log. Nunca hay contraseñas fijas en el código.
-- **14 reservas** de iglesias de la zona, con fechas calculadas respecto al día de la carga y todas con
-  habitaciones y plan de comidas:
-  - 3 finalizadas en el pasado y una aprobada en curso;
-  - aprobadas futuras; con la primera se cruzan dos pendientes que también se cruzan entre sí
-    (para probar la aprobación con conflictos);
-  - una pendiente sin conflictos, dos rechazadas (una al aprobar otra reserva) y dos canceladas
-    (una pendiente y una aprobada), todas con `motivoEstado`.
+- **21 reservas** de iglesias de la zona, repartidas unos seis meses antes y después de hoy, todas con
+  habitaciones, plan de comidas e historial. Las fechas se calculan cada vez respecto al día de la carga
+  (en la zona horaria del servidor, `TZ`):
+  - en el pasado, 5 ya **finalizadas** (`F`), una rechazada y una cancelada después de aprobarse;
+  - una **aprobada en curso** (empezó ayer y termina pasado mañana);
+  - **aprobadas futuras**; con la primera se cruzan dos **pendientes** que también se cruzan entre sí
+    (para probar la aprobación con conflictos), y otras pendientes sin conflicto;
+  - **rechazadas** (una al aprobar otra reserva) y **canceladas** (una pendiente y una aprobada), todas con
+    `motivoEstado`.
 - **Un cambio de precio**: la «Cabaña Los Mangos» sube de 35 a 40 USD; las reservas pendientes que la usan
   toman el precio nuevo y las aprobadas mantienen el anterior (se ve en su historial de precios).
 
 Todo se crea con los mismos servicios que usa la API, así que respeta las validaciones (incluida la
-restricción de una sola reserva aprobada por fecha) y deja historial. Las reservas pasadas se crean «el día
-de su entrada» para pasar las mismas reglas que habrían tenido entonces.
+restricción de una sola reserva aprobada o finalizada por fecha, que en PostgreSQL es además una restricción de
+exclusión) y deja historial. Las reservas pasadas se crean y se deciden «el día de su entrada» para pasar las
+mismas reglas que habrían tenido entonces, y las que terminaron quedan ya en `F` (no dependen de ninguna
+finalización automática).
+
+`DATOS_DEMO_PASSWORD` solo hace falta para los usuarios de ejemplo: sin ella se cargan igualmente las
+habitaciones, el menú y las reservas, y el log avisa de que no se crearon los usuarios.
 
 **Solo se carga si la base no tiene ninguna habitación, comida ni reserva** (contando las eliminadas). Si ya
 hay datos no hace nada y lo dice en el log, así que es seguro repetirlo.
@@ -271,8 +278,8 @@ En el log verás `Datos de demostración cargados: ...` (o `no cargados: la base
 falla, la API arranca igualmente y el error queda en el log. Por defecto `DATOS_DEMO` es `false`, también en
 producción: solo se activa con la variable explícita. Cuando ya no la necesites puedes quitarla.
 
-Con `RESERVAS_COINCIDENCIAS=bloquear_todas` las solicitudes que se cruzan no se pueden crear: se omiten
-(avisando en el log) y se carga el resto.
+Con `RESERVAS_COINCIDENCIAS=bloquear_aprobadas` se carga todo igual. Con `bloquear_todas` las solicitudes que
+se cruzan no se pueden crear: se omiten (avisando en el log) y se carga el resto.
 
 ### Desde la línea de comandos
 
@@ -281,8 +288,8 @@ pnpm datos:demo
 ```
 
 Usa la misma configuración que la app (`.env`, `DATABASE_URL` o `DB_*`) y prepara el esquema igual que al arrancar
-(migraciones o synchronize). En el contenedor de producción (solo con el build): `pnpm datos:demo:prod`
-(o `node dist/datos-demo/cli`).
+(migraciones o synchronize). En el contenedor de producción (solo con el build, la imagen no trae pnpm):
+`node dist/datos-demo/cli` (o `pnpm datos:demo:prod` donde haya pnpm).
 
 ## Base de datos
 

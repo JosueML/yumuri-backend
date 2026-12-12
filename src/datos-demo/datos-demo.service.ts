@@ -54,7 +54,9 @@ const ORDEN_DIA = { D: 1, M: 2, C: 3 } as const;
  *
  * Solo carga si no hay habitaciones, comidas ni reservas (ni siquiera
  * eliminadas): si ya hay datos no hace nada. Al arrancar se ejecuta solo con
- * `DATOS_DEMO=true`; también se puede lanzar con `pnpm datos:demo`.
+ * `DATOS_DEMO=true`; también se puede lanzar con `pnpm datos:demo`. Las fechas
+ * se calculan respecto a hoy en la zona horaria del servidor (`TZ`).
+ * `DATOS_DEMO_PASSWORD` solo hace falta para los usuarios de ejemplo.
  */
 @Injectable()
 export class DatosDemoService implements OnApplicationBootstrap {
@@ -272,6 +274,8 @@ export class DatosDemoService implements OnApplicationBootstrap {
     const conId = RESERVAS_DEMO.filter((datos) => ids.has(datos.clave));
 
     // Aprobaciones (y finalizaciones) primero: rechazan las que se cruzan.
+    // Las pasadas quedan ya finalizadas (F) aquí mismo, sin depender de
+    // ninguna finalización automática.
     for (const datos of conId) {
       if (!['A', 'F'].includes(datos.estado) && !datos.aprobadaAntes) continue;
       const id = ids.get(datos.clave)!;
@@ -290,12 +294,19 @@ export class DatosDemoService implements OnApplicationBootstrap {
       }
     }
 
+    // Rechazos y cancelaciones. Las pasadas se deciden «el día de entrada»:
+    // una reserva que ya terminó no se puede cancelar.
     for (const datos of conId) {
       const id = ids.get(datos.clave)!;
+      const fechaInicio = sumarDias(hoyReal, datos.inicio);
       if (datos.estado === 'R' && !datos.rechazadaAlAprobar) {
-        await this.reservaciones.rechazar(id, datos.motivo!);
+        await this.enFecha(fechaInicio, hoyReal, () =>
+          this.reservaciones.rechazar(id, datos.motivo!),
+        );
       } else if (datos.estado === 'C') {
-        await this.reservaciones.cancelar(id, datos.motivo!);
+        await this.enFecha(fechaInicio, hoyReal, () =>
+          this.reservaciones.cancelar(id, datos.motivo!),
+        );
       }
     }
   }
